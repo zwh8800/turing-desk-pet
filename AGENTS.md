@@ -13,7 +13,7 @@
 
 ## 当前阶段（2026-12-20）
 
-阶段一（`petd` + 屏幕）已确认；按用户追加要求增加了亮度启动参数、本地 Petdex 素材加载和 1 fps 桌宠局部刷新。阶段二（DSH Host 插件）已实现、测试并安装到当前 `web` profile，尚未完成真实会话交互验收。阶段三（Codex hooks）、阶段四（LaunchAgent）尚未开始，等用户确认后再进入，不要提前安装 hooks。
+阶段一（`petd` + 屏幕）和阶段二（DSH Host 插件）已确认（真实会话验收通过）。阶段三（Codex hooks）已实现、单测通过并合并写入 `~/.codex/hooks.json`，待用户在 Codex 审核信任后做交互式 CLI/桌面验收。阶段四（LaunchAgent）尚未开始，等用户确认后再进入。
 
 ## 不变量
 

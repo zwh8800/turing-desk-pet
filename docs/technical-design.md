@@ -1,6 +1,6 @@
 # 技术方案：Turing 桌宠
 
-> 状态：阶段一已确认；阶段二已实现并安装，待在真实交互中验收；阶段三起待确认（2026-12-20）
+> 状态：阶段一、阶段二已确认；阶段三 Codex hooks 已实现、安装并完成单测，待在 Codex 信任后做真实会话验收；阶段四待确认（2026-12-20）
 > 第一目标平台：macOS  
 > 事件源：DSH（Host 插件）+ Codex（用户级 hooks）  
 > 屏幕：Turing Smart Screen 3.5"（480×320，USB bulk，反向横屏）
@@ -248,8 +248,8 @@ function observe(requestId, waiting, next) {
 - 包目录为 `dsh-plugin/`（包名 `dsh-turing-desk-pet`），Host 入口 `index.js`，包含 `package.json`、`cordis.patch.yml`、中英文 `locale/`、`icon.svg` 和 README；通过 DSH 插件管理器的安装入口以本地目录装入当前 `web` profile。插件只依赖 Node 内置模块（`node:net` 等），不在 DSH profile 里装 npm 依赖。
 - 已用 `node --test` 覆盖 20 个用例：事件翻译、顶层会话过滤、标题兜底、500 ms grace、waterfall 原样返回/抛出、断开与超时、timer 与 socket 清理、真实 Unix socket 传输。运行方式：`cd dsh-plugin && npm test`。
 - 2026-12-20 已装入当前 `web` profile；插件管理器返回 `application=applied`，实时加载条目 `include:turing-desk-pet` 为 `active`，daemon 保持运行。
-- 同日以真实适配器直连运行中的 `petd`，走通 `turn.started` → `input.waiting` → `input.resolved` → `turn.finished` → `session.ended`，daemon 日志无异常；这验证了传输链路，不替代真实 DSH 会话触发。
-- 仍需用真实会话逐项验收：简单回合的 `turn/start` → `turn/end`；一次人工审批和一个 `ask_user_question`，确认等待提示出现并在回答后消失。特别确认自动允许/拒绝的策略不会让屏幕亮出「等你处理」。
+- 同日以真实适配器直连运行中的 `petd`，走通 `turn.started` → `input.waiting` → `input.resolved` → `turn.finished` → `session.ended`，daemon 日志无异常；这验证了传输链路。
+- 2026-12-20 用户已确认真实会话交互验收通过（普通回合、人工审批、`ask_user_question` 和自动审批防误报）。
 
 ### 5.2 Codex 用户级 hooks
 
@@ -292,6 +292,14 @@ function observe(requestId, waiting, next) {
 - 修改后由用户去 Codex 的「设置 → Hooks」（或 CLI `/hooks`）审核信任。信任绑定定义；以后改命令/脚本路径需要重新信任。
 - hook 进程只读 stdin JSON，转发后 `sys.exit(0)`，stdout 必须为空。所有异常在一个最外层 try/except 里吞掉。不允许 `print`、不要调用 Codex `notify`。
 - 任何发送都使用不超过 100 ms 的连接超时；daemon 不在也不报错、不写日志到 stdout/stderr，避免 Codex 把 hook 失败显示给用户。
+
+#### 实现与验证
+
+- 入口 `codex-hooks/hook.py` 只用 Python 标准库：读 stdin JSON、取六个事件所需的白名单字段、连 Unix socket 发一行后立即退出；最外层捕获所有异常并返回 0，不打印 stdout/stderr。标题取 `cwd` 最后一级目录名；`tool_name` 截到 128 字符，其余字段按协议上限截断；超长的审批 `request_id` 用稳定 SHA-256 摘要缩短，常规情况仍是 `codex:<session>:<turn>:permission`。不转发 `prompt`、`tool_input`、`last_assistant_message`、`tool_response` 等正文。
+- 安装器 `codex-hooks/install.py` 提供 `install` / `uninstall`，默认读写 `~/.codex/hooks.json`：替换本项目旧条目（按本仓库 `hook.py` 绝对路径识别）、保留其它 hooks 与顶层说明；只在成功解析并合并后原子写回，文件权限 0600；不碰 `config.toml` 的 `notify`。
+- 已新增 15 个测试，覆盖六个事件翻译、敏感字段不泄漏、异常输入静默、长度截断、真实子进程发送一行与 daemon 缺席静默，以及合并安装/幂等/保留已有 hooks/卸载/损坏文件不覆盖；全量 Python 测试共 182 个通过。
+- 2026-12-20 已写入本机 `~/.codex/hooks.json`（六类事件、`async: true`），`config.toml` 校验未变；**等待用户在 Codex 设置 → Hooks 或 CLI `/hooks` 审核信任**。
+- 用临时 `CODEX_HOME` 和 `--dangerously-bypass-hook-trust` 运行内置 `codex-cli 0.179.0-alpha.5.1` 的 `codex exec`，探针确认实际输入里 `UserPromptSubmit`、`PostToolUse`、`Stop`、`SessionEnd` 必备字段与上表一致（`SessionEnd` 无 `turn_id`）。一次性的 `codex exec` 退出时会取消尚未完成的异步 `Stop` hook（`SessionEnd` 始终同步）；同步模式探针可收到 `Stop`。按方案仍保留全部 `async: true`，交互式 CLI 与桌面端的结束提醒待信任后验收。非交互自动拒绝未触发 `PermissionRequest`，人工审批同样待交互式验收。
 
 #### 限制与补偿
 
@@ -419,7 +427,8 @@ function observe(requestId, waiting, next) {
 
 ### 8.3 Codex hooks 安装
 
-- 在 `~/.codex/hooks.json` 中合并本项目的六个事件（UserPromptSubmit、PermissionRequest、PostToolUse、Stop、Interrupt、SessionEnd），全部 async；命令用绝对路径。
+- 在 `~/.codex/hooks.json` 中合并本项目的六个事件（UserPromptSubmit、PermissionRequest、PostToolUse、Stop、Interrupt、SessionEnd），全部 async；命令用本仓库 `.venv/bin/python` 和 `codex-hooks/hook.py` 的绝对路径。
+- 安装：`.venv/bin/python codex-hooks/install.py install`；卸载：`.venv/bin/python codex-hooks/install.py uninstall`。可用 `--hooks-file PATH` 指向其它位置。
 - 安装后用户需在 Codex 的 Hooks 设置或 `/hooks` 里审核信任。未信任时 Codex 不会运行它们；这是预期行为，不能绕过。
 - 保留已有的 hooks 和 config.toml 的 notify；只新增/更新本项目的条目。
 - 卸载：删除本项目对应的 hook 条目，删掉 hooks.json（如果为空）。
@@ -436,7 +445,7 @@ function observe(requestId, waiting, next) {
 ### 9.1 对宿主的保证
 
 - DSH 插件：只读事件；waterfall 监听器恰好调用一次 `next()`、不修改 resolve/reject；所有发送错误吞掉；不在 DSH 主路径上 await socket。
-- Codex hook：`async: true`；stdout 为空，exit 0；所有错误吞掉；socket 连接超时 ≤ 100 ms；daemon 不在时静默丢弃。
+- Codex hook：`async: true`；stdout/stderr 为空，exit 0；所有错误吞掉；socket 连接超时 ≤ 100 ms；daemon 不在时静默丢弃。
 - `petd` 崩溃、屏幕拔掉、libusb 缺失都不会导致 DSH/Codex 失败。
 
 ### 9.2 本地数据

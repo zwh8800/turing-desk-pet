@@ -2,7 +2,7 @@
 
 把一块 Turing Smart Screen 3.5"（480×320）USB 小屏变成电脑上的 AI 桌宠：DSH 和 Codex 在做什么、什么时候需要你处理、什么时候结束，都显示在桌面上。
 
-当前完成**阶段一：`petd` + 屏幕**；**阶段二：DSH Host 插件**已实现并装进当前 `web` profile，待真实会话交互验收。Codex hooks 与 LaunchAgent 尚未开始，按方案需等确认后进入下一阶段。
+**阶段一：`petd` + 屏幕**与**阶段二：DSH Host 插件**已确认（真实会话交互验收通过）。**阶段三：Codex hooks** 已实现并写入 `~/.codex/hooks.json`，待在 Codex 审核信任后完成真实交互验收。LaunchAgent 尚未开始。
 
 ## 要解决的问题
 
@@ -31,7 +31,7 @@ AI 任务常常跑很久，人离开窗口就不知道进展。这个桌宠：
 ```text
 pet/          Python 常驻服务：协议、状态机、渲染、屏幕驱动、假事件 CLI
 dsh-plugin/   DSH Host 插件
-codex-hooks/  Codex hook 适配入口（阶段三）
+codex-hooks/  Codex hook 适配入口与 hooks.json 合并安装
 assets/       桌宠素材
 docs/         方案与图
 tests/        单测与集成测试
@@ -97,12 +97,32 @@ npm test       # Node 内置测试运行器，无第三方依赖
 ```
 
 - 包名 `dsh-turing-desk-pet`，已通过 DSH 插件安装流程以本地目录链接到 `web` profile；安装状态为 active。
-- 验收需要真实会话：普通回合、需要用户处理的审批、`ask_user_question`，以及自动允许/拒绝的请求不应亮出等待提示。实现与验证细节见[技术方案](docs/technical-design.md#51-dsh-host-插件)。
+- 真实会话验收已通过：普通回合、人工审批、`ask_user_question`，以及自动允许/拒绝不亮等待提示。实现细节见[技术方案](docs/technical-design.md#51-dsh-host-插件)。
+
+## Codex hooks（阶段三）
+
+适配器把 Codex 顶层会话的轮次状态、审批等待状态发到 `petd`；只读 stdin JSON 的白名单字段（`session_id`、`turn_id`、`cwd`、`tool_name`），不转发 prompt、工具参数、回复正文或工具输出，不改审批结果。
+
+```bash
+# 合并安装到 ~/.codex/hooks.json（保留已有 hooks）
+.venv/bin/python codex-hooks/install.py install
+
+# 移除本项目条目
+.venv/bin/python codex-hooks/install.py uninstall
+
+# 单独运行适配与安装测试；全量 182 个测试也可用 .venv/bin/pytest
+.venv/bin/pytest tests/test_codex_hooks.py
+```
+
+- 2026-12-20 已安装六类事件：`UserPromptSubmit`、`PermissionRequest`、`PostToolUse`、`Stop`、`Interrupt`、`SessionEnd`，均配置为 `async: true`，命令使用本仓库 `.venv/bin/python` 与 `codex-hooks/hook.py` 的绝对路径。安装器原子写回 0600 文件，不改 `~/.codex/config.toml` 的 `notify`。
+- **下一步由用户在 Codex 的「设置 → Hooks」或 CLI `/hooks` 中审核并信任**；未信任时 Codex 不会运行 hooks，这是预期行为。
+- 已用内置 Codex CLI 在临时 `CODEX_HOME` 做真实输入探针：`UserPromptSubmit`、`PostToolUse`、`Stop`（同步探针）、`SessionEnd` 的字段与适配器一致。注意一次性 `codex exec` 退出时会取消尚未完成的异步 `Stop`，所以按原方案保持全部异步时，`codex exec` 的「本轮结束」提醒可能被 `SessionEnd` 清场替代；交互式 CLI 与桌面端的结束提醒待信任后验收。还需在交互式会话验收人工审批 `PermissionRequest`、`Interrupt` 和等待提示清除时机。
+- 实现与验证细节见[技术方案](docs/technical-design.md#52-codex-用户级-hooks)。
 
 ## 状态
 
 - [x] 技术方案
 - [x] 阶段一：`petd` + 屏幕（协议、状态机、渲染、驱动、假事件 CLI、测试）
-- [ ] 阶段二：DSH 插件（实现与安装完成，待真实会话交互验收）
-- [ ] 阶段三：Codex hooks
+- [x] 阶段二：DSH 插件（真实会话交互验收通过）
+- [ ] 阶段三：Codex hooks（已实现并安装，待信任后做交互式 CLI/桌面验收）
 - [ ] 阶段四：LaunchAgent 与安装
