@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""安装、升级、卸载当前用户的桌宠 LaunchAgent。"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import plistlib
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from pet.pets import PetSkinError, load_petdex  # noqa: E402
+
+LABEL = "com.turing-desk-pet.daemon"
+DEFAULT_PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+DEFAULT_LOG_DIR = Path.home() / "Library" / "Logs" / "turing-desk-pet"
+APP_BUNDLE = REPO_ROOT / "launchd" / "Turing 桌宠.app"
+APP_EXECUTABLE = APP_BUNDLE / "Contents" / "MacOS" / "TuringDeskPet"
+BOOTSTRAP_ATTEMPTS = 5
+BOOTSTRAP_RETRY_SECONDS = 0.25
+LdRunner = Callable[..., subprocess.CompletedProcess[str]]
+
+
+def _launchctl(*arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["launchctl", *arguments], capture_output=True, text=True)
+
+
+def _domain() -> str:
+    return f"gui/{os.getuid()}"
+
+
+def _resolve_pet(pet: str | Path | None) -> Path | None:
+    if pet is None:
+        return None
+    resolved = Path(pet).expanduser().resolve()
+    try:
+        load_petdex(resolved)
+    except PetSkinError as exc:
+        raise ValueError(str(exc)) from exc
+    return resolved
+
+
+def build_document(
+    pet: str | Path | None = None,
+    *,
+    executable: str | Path = APP_EXECUTABLE,
+    log_dir: str | Path = DEFAULT_LOG_DIR,
+    repo_root: str | Path = REPO_ROOT,
+) -> dict:
+    """生成 plist 内容；不访问 launchctl，方便测试和离线检查。"""
+
+    arguments = [str(executable)]
+    if pet is not None:
+        resolved_pet = Path(pet).expanduser().resolve()
+        arguments.extend(["--pet", str(resolved_pet)])
+    log_root = Path(log_dir)
+    return {
+        "Label": LABEL,
+        "ProgramArguments": arguments,
+        "WorkingDirectory": str(Path(repo_root)),
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "StandardOutPath": str(log_root / "petd.log"),
+        "StandardErrorPath": str(log_root / "petd.err.log"),
+    }
+
+
+def write_document(path: str | Path, document: dict) -> None:
+    """原子写入 plist；保留明确的 Label，避免覆盖无关的服务定义。"""
+
+    destination = Path(path)
+    if destination.exists():
+        try:
+            existing = plistlib.loads(destination.read_bytes())
+        except (OSError, plistlib.InvalidFileException) as exc:
+            raise ValueError(f"已有 plist 无法读取：{destination}（{exc}）") from exc
+        if not isinstance(existing, dict) or existing.get("Label") != LABEL:
+            raise ValueError(f"拒绝覆盖不属于 {LABEL} 的 plist：{destination}")
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    payload = plistlib.dumps(document, fmt=plistlib.FMT_XML, sort_keys=False)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.", dir=destination.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, destination)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def install(
+    pet: str | Path | None = None,
+    *,
+    plist_path: str | Path = DEFAULT_PLIST,
+    log_dir: str | Path = DEFAULT_LOG_DIR,
+    executable: str | Path = APP_EXECUTABLE,
+    launchctl: LdRunner = _launchctl,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """写入 plist 并加载服务；已有同 Label 服务会先卸载再加载。"""
+
+    resolved_pet = _resolve_pet(pet)
+    destination = Path(plist_path)
+    log_root = Path(log_dir)
+    document = build_document(
+        resolved_pet, executable=executable, log_dir=log_root
+    )
+    log_root.mkdir(parents=True, exist_ok=True)
+    write_document(destination, document)
+
+    service = f"{_domain()}/{LABEL}"
+    launchctl("bootout", service)
+    result = None
+    for attempt in range(BOOTSTRAP_ATTEMPTS):
+        result = launchctl("bootstrap", _domain(), str(destination))
+        if result.returncode == 0:
+            return 0
+        if attempt + 1 < BOOTSTRAP_ATTEMPTS:
+            # bootout 后 launchd 释放旧作业需要一点时间，立即 bootstrap 可能返回 5。
+            sleep(BOOTSTRAP_RETRY_SECONDS)
+    detail = (result.stderr or result.stdout or "").strip() if result is not None else ""
+    print(
+        f"加载 LaunchAgent 失败：{detail or 'launchctl 返回非零'}",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def uninstall(
+    *,
+    plist_path: str | Path = DEFAULT_PLIST,
+    launchctl: LdRunner = _launchctl,
+) -> int:
+    """卸载当前用户的服务并删除 plist；日志和状态目录保留。"""
+
+    launchctl("bootout", f"{_domain()}/{LABEL}")
+    destination = Path(plist_path)
+    destination.unlink(missing_ok=True)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="安装或卸载桌宠 LaunchAgent")
+    subcommands = parser.add_subparsers(dest="action", required=True)
+    install_parser = subcommands.add_parser("install", help="安装、更新并启动服务")
+    install_parser.add_argument(
+        "--pet",
+        type=Path,
+        help="本地 Petdex 素材目录或 zip 压缩包（默认使用内置橘猫）",
+    )
+    subcommands.add_parser("uninstall", help="停止并删除当前用户的 LaunchAgent")
+    arguments = parser.parse_args(argv)
+
+    try:
+        if arguments.action == "install":
+            code = install(arguments.pet)
+            if code == 0:
+                print(f"已安装并启动 {LABEL}；日志目录：{DEFAULT_LOG_DIR}")
+            return code
+        uninstall()
+        print(f"已卸载 {LABEL}")
+        return 0
+    except (OSError, ValueError) as exc:
+        print(f"操作失败：{exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

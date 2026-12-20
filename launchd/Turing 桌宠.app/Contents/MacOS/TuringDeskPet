@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+
+# Finder 与 LaunchAgent 都通过这个最小 app 包装启动；实际进程仍是 petd。
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../../../.." && pwd)
+cd "$REPO_ROOT"
+exec "$REPO_ROOT/.venv/bin/python" -m pet.daemon "$@"

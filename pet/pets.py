@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
-from pathlib import Path
+import tempfile
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, Mapping
+from zipfile import BadZipFile, ZipFile
 
 from PIL import Image, UnidentifiedImageError
 
@@ -267,11 +269,7 @@ def _v3_atlas(
     )
 
 
-def load_petdex(directory: str | Path) -> PetAtlas:
-    """加载本地 Petdex 素材目录（也接受直接指向 pet.json 的路径）。"""
-
-    raw = Path(directory).expanduser()
-    root = raw.parent if raw.is_file() and raw.name == "pet.json" else raw
+def _load_petdex_dir(root: Path, fallback_name: str | None = None) -> PetAtlas:
     if not root.is_dir():
         raise _fail(f"桌宠素材目录不存在：{root}")
     manifest = _read_manifest(root)
@@ -281,7 +279,7 @@ def load_petdex(directory: str | Path) -> PetAtlas:
     if not isinstance(name, str) or not name.strip():
         name = manifest.get("id")
     if not isinstance(name, str) or not name.strip():
-        name = root.name
+        name = fallback_name or root.name
 
     schema_version = manifest.get("schemaVersion")
     if schema_version is not None and schema_version != 3:
@@ -289,3 +287,45 @@ def load_petdex(directory: str | Path) -> PetAtlas:
     if schema_version == 3:
         return _v3_atlas(root, manifest, image, name, sprite)
     return _legacy_atlas(root, manifest, image, name, sprite)
+
+
+def _load_petdex_archive(archive: Path) -> PetAtlas:
+    if not archive.is_file():
+        raise _fail(f"桌宠压缩包不存在：{archive}")
+    try:
+        with tempfile.TemporaryDirectory(prefix="turing-pet-") as temporary:
+            root = Path(temporary)
+            try:
+                with ZipFile(archive) as bundle:
+                    # 先逐项校验，再解压到临时目录：拒绝绝对路径和上跳路径。
+                    for info in bundle.infolist():
+                        member = PurePosixPath(info.filename)
+                        if member.is_absolute() or ".." in member.parts:
+                            raise _fail(f"桌宠压缩包包含非法路径：{info.filename}")
+                    bundle.extractall(root)
+            except PetSkinError:
+                raise
+            except (OSError, BadZipFile, RuntimeError, ValueError) as exc:
+                raise _fail(f"桌宠压缩包无法读取：{archive}（{exc}）") from exc
+            if not (root / "pet.json").is_file():
+                # 也接受压缩包内只套了一层目录的常见打包方式。
+                children = [entry for entry in root.iterdir() if entry.is_dir()]
+                if len(children) == 1 and (children[0] / "pet.json").is_file():
+                    root = children[0]
+            try:
+                atlas = _load_petdex_dir(root, fallback_name=archive.stem)
+            except PetSkinError as exc:
+                raise _fail(f"桌宠压缩包 {archive.name}：{exc}") from exc
+            return replace(atlas, source=archive)
+    except OSError as exc:
+        raise _fail(f"无法解压桌宠压缩包：{archive}（{exc}）") from exc
+
+
+def load_petdex(directory: str | Path) -> PetAtlas:
+    """加载本地 Petdex 目录、pet.json、zip 压缩包；不访问网络。"""
+
+    raw = Path(directory).expanduser()
+    if raw.suffix.lower() == ".zip" and not raw.is_dir():
+        return _load_petdex_archive(raw)
+    root = raw.parent if raw.is_file() and raw.name == "pet.json" else raw
+    return _load_petdex_dir(root)

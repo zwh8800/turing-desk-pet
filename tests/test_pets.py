@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -426,3 +427,62 @@ def test_petdex_ticks_cycle_frames_and_stay_inside_the_pet_region(tmp_path) -> N
     assert render(scene, atlas, 6).tobytes() == first.tobytes()
     assert animation_frame_count(scene, atlas) == 6
     assert animation_frame_count(Scene(kind=SceneKind.DONE), atlas) == 5
+
+
+def test_load_petdex_from_zip_archive(tmp_path) -> None:
+    pack = make_legacy_pack(tmp_path / "source-pack")
+    archive = tmp_path / "abg-test.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for file in pack.iterdir():
+            bundle.write(file, file.name)
+
+    atlas = load_petdex(archive)
+
+    assert atlas.display_name == "测试桌宠"
+    assert atlas.source == archive
+    assert (atlas.columns, atlas.rows) == (8, 9)
+    assert atlas.frame_for(SceneKind.IDLE).getpixel((7, 9)) == cell_color(0, 0)
+    # 临时目录已经清理，帧和来源信息不依赖它。
+    assert atlas.source.exists()
+
+
+def test_load_petdex_from_zip_with_one_wrapping_directory(tmp_path) -> None:
+    pack = make_legacy_pack(tmp_path / "source-pack")
+    archive = tmp_path / "wrapped.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for file in pack.iterdir():
+            bundle.write(file, f"some-pet/{file.name}")
+
+    atlas = load_petdex(archive)
+
+    assert atlas.display_name == "测试桌宠"
+    assert atlas.frame_for(SceneKind.IDLE).getpixel((7, 9)) == cell_color(0, 0)
+
+
+@pytest.mark.parametrize("member", ["../escape.webp", "/tmp/escape.webp"])
+def test_zip_archive_rejects_escaping_member_paths(tmp_path, member) -> None:
+    archive = tmp_path / "unsafe.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("pet.json", json.dumps({"id": "x"}))
+        bundle.writestr(member, b"do not extract")
+
+    with pytest.raises(PetSkinError, match="非法路径"):
+        load_petdex(archive)
+
+    assert not (tmp_path / "escape.webp").exists()
+
+
+def test_zip_archive_reports_missing_damaged_and_invalid_content(tmp_path) -> None:
+    with pytest.raises(PetSkinError, match="桌宠压缩包不存在"):
+        load_petdex(tmp_path / "missing.zip")
+
+    damaged = tmp_path / "damaged.zip"
+    damaged.write_bytes(b"not a zip file")
+    with pytest.raises(PetSkinError, match="桌宠压缩包无法读取"):
+        load_petdex(damaged)
+
+    empty = tmp_path / "no-pet-json.zip"
+    with zipfile.ZipFile(empty, "w") as bundle:
+        bundle.writestr("spritesheet.webp", b"not used")
+    with pytest.raises(PetSkinError, match="桌宠压缩包 no-pet-json.zip.*缺少 pet.json"):
+        load_petdex(empty)

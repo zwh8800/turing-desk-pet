@@ -421,8 +421,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--pet",
-        metavar="DIR",
-        help="本地 Petdex 素材目录（含 pet.json 与精灵图）；省略时使用内置橘猫",
+        metavar="PATH",
+        help="本地 Petdex 素材目录、pet.json 或 zip 压缩包；省略时使用内置橘猫",
     )
     return parser
 
