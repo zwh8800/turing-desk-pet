@@ -151,7 +151,7 @@
 
   <!-- ================= 02 · 工作中 ================= -->
   <text x="540" y="108" class="sans" font-size="13" font-weight="700" fill="#1d4ed8">02 · 工作中</text>
-  <text x="1020" y="108" text-anchor="end" class="sans" font-size="12" fill="#94a3b8">多个会话时显示数量</text>
+  <text x="1020" y="108" text-anchor="end" class="sans" font-size="12" fill="#94a3b8">最多 3 个任务逐行显示标题</text>
   <g transform="translate(540,118)">
     <rect width="480" height="320" rx="24" fill="url(#workBg)" filter="url(#frameShadow)"/>
     <circle cx="60" cy="70" r="84" fill="#60a5fa" opacity="0.09"/>
@@ -182,7 +182,7 @@
     <circle cx="426" cy="115" r="3" fill="#0ea5e9" opacity="0.55"/>
     <circle cx="438" cy="115" r="3" fill="#0ea5e9" opacity="0.25"/>
     <text x="208" y="159" class="sans" font-size="21" font-weight="700" fill="#1f2937">重构支付模块</text>
-    <text x="208" y="188" class="sans" font-size="13" fill="#475569">2 个任务进行中</text>
+    <text x="208" y="188" class="sans" font-size="21" font-weight="700" fill="#1f2937">修复登录失败</text>
 
     <rect width="480" height="320" rx="24" fill="none" stroke="#243244" stroke-width="6"/>
   </g>
@@ -297,7 +297,7 @@
   <text x="400" y="897" class="sans" font-size="13" font-weight="700" fill="#334155">布局与行为备注</text>
   <line x1="400" y1="906" x2="1000" y2="906" stroke="#e7e2d6"/>
   <text x="400" y="927" class="sans" font-size="12" fill="#475569">· 左：宠物 · 右：状态卡 · 顶栏右：来源 badge（DSH 青绿 / Codex 蓝）</text>
-  <text x="400" y="950" class="sans" font-size="12" fill="#475569">· 等待超过 1 个：卡片内「还有 N 个等待」；其它状态显示会话数量</text>
+  <text x="400" y="950" class="sans" font-size="12" fill="#475569">· 等待超过 1 个：卡片内「还有 N 个等待」；工作 2–3 个显示标题，更多显示数量</text>
   <text x="400" y="973" class="sans" font-size="12" fill="#475569">· 优先级：等待 &gt; 失败 &gt; 完成 &gt; 工作中 &gt; 空闲；等待不会被新提醒挤掉</text>
   <text x="400" y="996" class="sans" font-size="12" fill="#475569">· 停留：完成约 20 s、失败约 30 s（仅展示时计时）；排队超 10 min 丢弃</text>
   <text x="400" y="1019" class="sans" font-size="12" fill="#475569">· 刷新：场景变化才整屏（约 2–3 秒）；同场景桌宠 1 fps 局部刷新（约 0.45 秒）</text>

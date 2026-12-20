@@ -297,7 +297,7 @@ function observe(requestId, waiting, next) {
 
 - 入口 `codex-hooks/hook.py` 只用 Python 标准库：读 stdin JSON、取六个事件所需的白名单字段、连 Unix socket 发一行后立即退出；最外层捕获所有异常并返回 0，不打印 stdout/stderr。标题按 `session_id` 从 `$CODEX_HOME/session_index.jsonl`（默认 `~/.codex/session_index.jsonl`）读取 `thread_name`，同一 id 以最后一条为准；索引缺失、损坏或标题为空时回退 `cwd` 最后一级目录名。索引只读，不读会话正文；Codex 的自动名称可能晚于首轮开始，后续事件会带来新标题。`tool_name` 截到 128 字符，其余字段按协议上限截断；超长的审批 `request_id` 用稳定 SHA-256 摘要缩短，常规情况仍是 `codex:<session>:<turn>:permission`。不转发 `prompt`、`tool_input`、`last_assistant_message`、`tool_response` 等正文。
 - 安装器 `codex-hooks/install.py` 提供 `install` / `uninstall`，默认读写 `~/.codex/hooks.json`：替换本项目旧条目（按本仓库 `hook.py` 绝对路径识别）、保留其它 hooks 与顶层说明；只在成功解析并合并后原子写回，文件权限 0600；不碰 `config.toml` 的 `notify`。
-- `tests/test_codex_hooks.py` 共 24 个测试，覆盖六个事件翻译、敏感字段不泄漏、异常输入静默、长度截断、会话名称索引读取及回退、真实子进程发送一行与 daemon 缺席静默，以及合并安装/幂等/保留已有 hooks/卸载/损坏文件不覆盖；全量 Python 测试共 205 个通过。
+- `tests/test_codex_hooks.py` 共 24 个测试，覆盖六个事件翻译、敏感字段不泄漏、异常输入静默、长度截断、会话名称索引读取及回退、真实子进程发送一行与 daemon 缺席静默，以及合并安装/幂等/保留已有 hooks/卸载/损坏文件不覆盖；全量 Python 测试共 207 个通过。
 - 2026-12-20 已写入本机 `~/.codex/hooks.json`（`SessionEnd` 同步，其余五类事件 `async: true`），`config.toml` 校验未变；**等待用户在 Codex 设置 → Hooks 或 CLI `/hooks` 审核信任**。此前六类全写 `async: true` 时，Codex 提示 `running async SessionEnd hook synchronously`；改为省略 `SessionEnd` 的 `async` 后警告消失。
 - 用临时 `CODEX_HOME` 和 `--dangerously-bypass-hook-trust` 运行内置 `codex-cli 0.179.0-alpha.5.1` 的 `codex exec`，探针确认实际输入里 `UserPromptSubmit`、`PostToolUse`、`Stop`、`SessionEnd` 必备字段与上表一致（`SessionEnd` 无 `turn_id`）。一次性的 `codex exec` 退出时会取消尚未完成的异步 `Stop` hook（`SessionEnd` 始终同步）；同步模式探针可收到 `Stop`。除 `SessionEnd` 外保持 `async: true`，交互式 CLI 与桌面端的结束提醒待信任后验收。非交互自动拒绝未触发 `PermissionRequest`，人工审批同样待交互式验收。
 
@@ -344,7 +344,7 @@ function observe(requestId, waiting, next) {
 1. **等你处理**：只要任何一个会话的 `pending` 非空。显示最早的一条（按 since），带来源、标题、`summary`；如果同一会话或其它会话还有别的 pending，在角落显示「还有 N 个」。**不自动过期**。
 2. **失败提醒**：提醒队列里 kind=failed 的项。
 3. **完成提醒**：提醒队列里 kind=done 的项。
-4. **工作中**：没有等待/提醒时，如果至少一个会话 `working=true`，显示工作画面：一个会话时显示它的标题；多个时显示「N 个任务进行中」。
+4. **工作中**：没有等待/提醒时，如果至少一个会话 `working=true`，显示工作画面：一个会话时显示它的标题；2–3 个会话时按首次出现顺序逐行显示每个会话的标题；超过 3 个才显示「N 个任务进行中」摘要。
 5. **空闲**：以上都没有。
 
 同一优先级内按创建时间 FIFO；新的等待请求不会把正在展示的完成卡片「闪断」成旧卡后再回来——等待直接抢占，完成卡片保留在队列。
@@ -393,11 +393,11 @@ function observe(requestId, waiting, next) {
 - 画布固定 480×320；渲染在 Python 里用 Pillow 合成：背景、宠物图层、文字气泡、来源/状态标记、等待计数。文字使用 macOS 自带的中文字体（如 PingFang SC / Hiragino Sans GB；实现时选一个存在且覆盖中文的，带 fallback）。不打包来源不明的字体。
 - 场景与展示策略一一对应：
   - **空闲**：睡着的宠物，无任务。
-  - **工作中**：宠物在工作；一个会话时显示会话标题，多个会话显示「N 个任务进行中」。
+  - **工作中**：宠物在工作；一个会话时显示会话标题，2–3 个会话时卡片逐行列出各自标题，4 个及以上显示「N 个任务进行中」。
   - **等你处理**：琥珀色强调；来源 badge（DSH / Codex）、会话标题、短说明（例如「需要你批准：shell」「需要你回答」）；有更多等待时角落「还有 N 个」。
   - **完成**：绿色勾；来源、会话标题、「已完成」（DSH completed）或「已结束」（Codex / 中性 result）。
   - **失败**：红色「出错了」；来源、标题、简短 error code/摘要（不超过一行，超出省略）。
-- 文本截断：标题最多约 18 个全角字符、摘要最多约 22 个，超出用省略号；去掉换行；不因为标题过长改变布局。渲染结果纯文本绘制，不解析 HTML/Markdown。
+- 文本截断：单行标题最多约 18 个全角字符，多任务逐行标题每行约 13–14 个全角字符，摘要最多约 22 个，超出用省略号；去掉换行；不因为标题过长改变布局。渲染结果纯文本绘制，不解析 HTML/Markdown。
 - 配色与角色造型做成可替换素材（`assets/`）。默认是内置橘猫；也可以启动时用 `--pet PATH` 指定一份本地 Petdex 素材（目录或 zip 压缩包），不改代码即可换宠物。动画统一为 1 fps 且只更新桌宠矩形，不做按 token 或更高频的动画。
 - Petdex 素材加载规则（`pet/pets.py`）：
   - 支持旧版 `pet.json`（无 `schemaVersion`；`spriteVersionNumber` 省略按 1）：8 列网格，v1 为 8×9 行、v2 为 8×11 行，单帧 192×208，整张图等比缩放。`spritesheetPath` 缺省时在 `spritesheet.webp` / `spritesheet.png` 中查找。

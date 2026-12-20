@@ -78,6 +78,7 @@ python3 -m venv .venv
 - 不传 `--pet` 时使用内置橘猫。
 - 支持 Petdex 旧版 8×9 / 8×11 网格和 v3 `atlas`；同场景按 1 fps 播放当前状态的帧序列（缺失状态回退 `idle` 的帧序列），单帧状态保持静止。
 - 刷新策略：状态或文案变化时整屏重绘（本机实测约 1.9 秒），之后每秒只发送桌宠局部矩形（约占屏幕 18–24% 像素，实测约 0.45 秒）；不按 token 刷新，不做更高频动画。
+- 工作中有 2–3 个任务同时进行时，卡片逐行显示各自的任务标题；超过 3 个才汇总显示「N 个任务进行中」。
 - `--pet` 指向含 `pet.json` 和精灵图的本地目录、`pet.json` 文件或 zip 压缩包（压缩包内可直接放这两个文件，也可只套一层目录）；zip 支持 v1/v2/v3 图集，只在临时目录解压读取，拒绝绝对路径、上跳路径和网络 URL，`petd` 不下载素材。可用 [Petdex CLI](https://github.com/crafter-station/petdex) 自行安装，例如 `npx petdex install boba` 后传入 `~/.codex/pets/boba`。第三方素材不随本仓库分发，请自行确认授权。
 - 素材校验失败时 `petd` 会给出中文原因并退出（返回码 1），不会带着坏素材启动。
 - 弹窗/提醒 TTL 等内部常量集中在 `pet/config.py`，不做图形配置。
@@ -112,7 +113,7 @@ npm test       # Node 内置测试运行器，无第三方依赖
 # 移除本项目条目
 .venv/bin/python codex-hooks/install.py uninstall
 
-# 单独运行适配与安装测试；全量 205 个测试也可用 .venv/bin/pytest
+# 单独运行适配与安装测试；全量 207 个测试也可用 .venv/bin/pytest
 .venv/bin/pytest tests/test_codex_hooks.py
 ```
 
