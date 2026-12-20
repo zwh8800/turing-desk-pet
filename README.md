@@ -103,7 +103,7 @@ npm test       # Node 内置测试运行器，无第三方依赖
 
 ## Codex hooks（阶段三）
 
-适配器把 Codex 顶层会话的轮次状态、审批等待状态发到 `petd`；只读 stdin JSON 的白名单字段（`session_id`、`turn_id`、`cwd`、`tool_name`），不转发 prompt、工具参数、回复正文或工具输出，不改审批结果。
+适配器把 Codex 顶层会话的轮次状态、审批等待状态发到 `petd`；只读 stdin JSON 的白名单字段（`session_id`、`turn_id`、`cwd`、`tool_name`），不转发 prompt、工具参数、回复正文或工具输出，不改审批结果。会话标题从 `$CODEX_HOME/session_index.jsonl`（默认 `~/.codex/session_index.jsonl`）按 `session_id` 取 `thread_name`，取不到时回退工作目录名。
 
 ```bash
 # 合并安装到 ~/.codex/hooks.json（保留已有 hooks）
@@ -112,7 +112,7 @@ npm test       # Node 内置测试运行器，无第三方依赖
 # 移除本项目条目
 .venv/bin/python codex-hooks/install.py uninstall
 
-# 单独运行适配与安装测试；全量 196 个测试也可用 .venv/bin/pytest
+# 单独运行适配与安装测试；全量 205 个测试也可用 .venv/bin/pytest
 .venv/bin/pytest tests/test_codex_hooks.py
 ```
 

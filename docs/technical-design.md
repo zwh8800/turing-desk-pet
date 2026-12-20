@@ -147,7 +147,7 @@ turing-desk-pet/
 | `request_id` | `input.*` 必须 | 同一会话内唯一；DSH 用 `callId` 或适配器生成的 id，Codex 由 `turn_id + hook_event_name` 派生 |
 | `at` | 是 | 适配器发事件时的 epoch 毫秒；只用于日志/展示。状态顺序以 daemon 接收顺序为准 |
 | `cwd` | 否 | 会话工作目录，用于标题兜底 |
-| `title` | 否 | 人类可读的会话标题。DSH 取 `sessionTitle.get(session)?.title`；没有就取 `cwd` 的最后一级目录名；再没有就用 session id 前缀 |
+| `title` | 否 | 人类可读的会话标题。DSH 取 `sessionTitle.get(session)?.title`；Codex 按 hook 的 `session_id` 取 `session_index.jsonl` 的 `thread_name`；没有就取 `cwd` 的最后一级目录名；再没有就用 session id 前缀 |
 | `summary` | 否 | 一句短文案，适配器已压掉换行并截断到约 80 个字符。屏幕还有自己的截断 |
 | `detail` | 否 | 小型对象；source 相关的字段：`request_kind`（`approval` / `question` / `plan_review`）、`tool`、`result`（`completed` / `ended` / `blocked` / `max_tokens`）、`error_code`。daemon 忽略不认识的键 |
 
@@ -295,9 +295,9 @@ function observe(requestId, waiting, next) {
 
 #### 实现与验证
 
-- 入口 `codex-hooks/hook.py` 只用 Python 标准库：读 stdin JSON、取六个事件所需的白名单字段、连 Unix socket 发一行后立即退出；最外层捕获所有异常并返回 0，不打印 stdout/stderr。标题取 `cwd` 最后一级目录名；`tool_name` 截到 128 字符，其余字段按协议上限截断；超长的审批 `request_id` 用稳定 SHA-256 摘要缩短，常规情况仍是 `codex:<session>:<turn>:permission`。不转发 `prompt`、`tool_input`、`last_assistant_message`、`tool_response` 等正文。
+- 入口 `codex-hooks/hook.py` 只用 Python 标准库：读 stdin JSON、取六个事件所需的白名单字段、连 Unix socket 发一行后立即退出；最外层捕获所有异常并返回 0，不打印 stdout/stderr。标题按 `session_id` 从 `$CODEX_HOME/session_index.jsonl`（默认 `~/.codex/session_index.jsonl`）读取 `thread_name`，同一 id 以最后一条为准；索引缺失、损坏或标题为空时回退 `cwd` 最后一级目录名。索引只读，不读会话正文；Codex 的自动名称可能晚于首轮开始，后续事件会带来新标题。`tool_name` 截到 128 字符，其余字段按协议上限截断；超长的审批 `request_id` 用稳定 SHA-256 摘要缩短，常规情况仍是 `codex:<session>:<turn>:permission`。不转发 `prompt`、`tool_input`、`last_assistant_message`、`tool_response` 等正文。
 - 安装器 `codex-hooks/install.py` 提供 `install` / `uninstall`，默认读写 `~/.codex/hooks.json`：替换本项目旧条目（按本仓库 `hook.py` 绝对路径识别）、保留其它 hooks 与顶层说明；只在成功解析并合并后原子写回，文件权限 0600；不碰 `config.toml` 的 `notify`。
-- 已新增 15 个测试，覆盖六个事件翻译、敏感字段不泄漏、异常输入静默、长度截断、真实子进程发送一行与 daemon 缺席静默，以及合并安装/幂等/保留已有 hooks/卸载/损坏文件不覆盖；全量 Python 测试共 182 个通过。
+- `tests/test_codex_hooks.py` 共 24 个测试，覆盖六个事件翻译、敏感字段不泄漏、异常输入静默、长度截断、会话名称索引读取及回退、真实子进程发送一行与 daemon 缺席静默，以及合并安装/幂等/保留已有 hooks/卸载/损坏文件不覆盖；全量 Python 测试共 205 个通过。
 - 2026-12-20 已写入本机 `~/.codex/hooks.json`（`SessionEnd` 同步，其余五类事件 `async: true`），`config.toml` 校验未变；**等待用户在 Codex 设置 → Hooks 或 CLI `/hooks` 审核信任**。此前六类全写 `async: true` 时，Codex 提示 `running async SessionEnd hook synchronously`；改为省略 `SessionEnd` 的 `async` 后警告消失。
 - 用临时 `CODEX_HOME` 和 `--dangerously-bypass-hook-trust` 运行内置 `codex-cli 0.179.0-alpha.5.1` 的 `codex exec`，探针确认实际输入里 `UserPromptSubmit`、`PostToolUse`、`Stop`、`SessionEnd` 必备字段与上表一致（`SessionEnd` 无 `turn_id`）。一次性的 `codex exec` 退出时会取消尚未完成的异步 `Stop` hook（`SessionEnd` 始终同步）；同步模式探针可收到 `Stop`。除 `SessionEnd` 外保持 `async: true`，交互式 CLI 与桌面端的结束提醒待信任后验收。非交互自动拒绝未触发 `PermissionRequest`，人工审批同样待交互式验收。
 
