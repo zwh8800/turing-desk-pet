@@ -2,7 +2,7 @@
 
 把一块 Turing Smart Screen 3.5"（480×320）USB 小屏变成电脑上的 AI 桌宠：DSH 和 Codex 在做什么、什么时候需要你处理、什么时候结束，都显示在桌面上。
 
-**阶段一：`petd` + 屏幕**与**阶段二：DSH Host 插件**已确认（真实会话交互验收通过）。**阶段三：Codex hooks** 已实现并写入 `~/.codex/hooks.json`，待在 Codex 审核信任后完成真实交互验收。LaunchAgent 尚未开始。
+**阶段一：`petd` + 屏幕**与**阶段二：DSH Host 插件**已确认（真实会话交互验收通过）。**阶段三：Codex hooks** 已实现并写入 `~/.codex/hooks.json`，待在 Codex 审核信任后完成真实交互验收。**阶段四：LaunchAgent** 已实现，本机已配置为随登录启动并使用 `~/Downloads/abg.zip` 作为桌宠。
 
 ## 要解决的问题
 
@@ -32,6 +32,7 @@ AI 任务常常跑很久，人离开窗口就不知道进展。这个桌宠：
 pet/          Python 常驻服务：协议、状态机、渲染、屏幕驱动、假事件 CLI
 dsh-plugin/   DSH Host 插件
 codex-hooks/  Codex hook 适配入口与 hooks.json 合并安装
+launchd/      LaunchAgent 安装、卸载脚本与 Turing 桌宠.app 后台包装器
 assets/       桌宠素材
 docs/         方案与图
 tests/        单测与集成测试
@@ -66,8 +67,9 @@ python3 -m venv .venv
 # 亮度 0–100，默认 100%
 .venv/bin/python -m pet.daemon --brightness 60
 
-# 换成本地 Petdex 素材（v1/v2 网格图或 v3 atlas）
+# 换成本地 Petdex 素材（v1/v2 网格图、v3 atlas，目录或 zip 压缩包）
 .venv/bin/python -m pet.daemon --pet ~/.codex/pets/boba
+.venv/bin/python -m pet.daemon --pet ~/Downloads/abg.zip
 
 # 查看参数说明
 .venv/bin/python -m pet.daemon --help
@@ -76,7 +78,7 @@ python3 -m venv .venv
 - 不传 `--pet` 时使用内置橘猫。
 - 支持 Petdex 旧版 8×9 / 8×11 网格和 v3 `atlas`；同场景按 1 fps 播放当前状态的帧序列（缺失状态回退 `idle` 的帧序列），单帧状态保持静止。
 - 刷新策略：状态或文案变化时整屏重绘（本机实测约 1.9 秒），之后每秒只发送桌宠局部矩形（约占屏幕 18–24% 像素，实测约 0.45 秒）；不按 token 刷新，不做更高频动画。
-- `--pet` 指向含 `pet.json` 和精灵图的本地目录；素材路径必须留在该目录内，`petd` 不下载素材。可用 [Petdex CLI](https://github.com/crafter-station/petdex) 自行安装，例如 `npx petdex install boba` 后传入 `~/.codex/pets/boba`。第三方素材不随本仓库分发，请自行确认授权。
+- `--pet` 指向含 `pet.json` 和精灵图的本地目录、`pet.json` 文件或 zip 压缩包（压缩包内可直接放这两个文件，也可只套一层目录）；zip 支持 v1/v2/v3 图集，只在临时目录解压读取，拒绝绝对路径、上跳路径和网络 URL，`petd` 不下载素材。可用 [Petdex CLI](https://github.com/crafter-station/petdex) 自行安装，例如 `npx petdex install boba` 后传入 `~/.codex/pets/boba`。第三方素材不随本仓库分发，请自行确认授权。
 - 素材校验失败时 `petd` 会给出中文原因并退出（返回码 1），不会带着坏素材启动。
 - 弹窗/提醒 TTL 等内部常量集中在 `pet/config.py`，不做图形配置。
 
@@ -110,7 +112,7 @@ npm test       # Node 内置测试运行器，无第三方依赖
 # 移除本项目条目
 .venv/bin/python codex-hooks/install.py uninstall
 
-# 单独运行适配与安装测试；全量 182 个测试也可用 .venv/bin/pytest
+# 单独运行适配与安装测试；全量 196 个测试也可用 .venv/bin/pytest
 .venv/bin/pytest tests/test_codex_hooks.py
 ```
 
@@ -119,10 +121,30 @@ npm test       # Node 内置测试运行器，无第三方依赖
 - 已用内置 Codex CLI 在临时 `CODEX_HOME` 做真实输入探针：`UserPromptSubmit`、`PostToolUse`、`Stop`（同步探针）、`SessionEnd` 的字段与适配器一致。注意一次性 `codex exec` 退出时会取消尚未完成的异步 `Stop`，所以按原方案除 `SessionEnd` 外保持异步时，`codex exec` 的「本轮结束」提醒可能被 `SessionEnd` 清场替代；交互式 CLI 与桌面端的结束提醒待信任后验收。还需在交互式会话验收人工审批 `PermissionRequest`、`Interrupt` 和等待提示清除时机。
 - 实现与验证细节见[技术方案](docs/technical-design.md#52-codex-用户级-hooks)。
 
+## LaunchAgent（阶段四）
+
+```bash
+# 生成/更新 plist、设置为登录启动并立即加载（省略 --pet 时使用内置橘猫）
+.venv/bin/python launchd/install.py install
+.venv/bin/python launchd/install.py install --pet ~/Downloads/abg.zip
+
+# 停止、取消登录启动并删除 plist（保留日志和状态目录）
+.venv/bin/python launchd/install.py uninstall
+
+# 查看状态与日志
+launchctl print gui/$(id -u)/com.turing-desk-pet.daemon
+tail -f ~/Library/Logs/turing-desk-pet/petd.err.log
+```
+
+- 安装器只写 `~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`，设置 `RunAtLoad` / `KeepAlive`，工作目录为本仓库，日志写到 `~/Library/Logs/turing-desk-pet/`（`petd.log` / `petd.err.log`）；不会改旧的 `com.turing.screen.off`。已有同 Label 服务会先 `bootout` 再 `bootstrap`（紧接着的 `bootstrap` 可能短暂返回 EIO，安装器最多重试 5 次、每次间隔 0.25 秒），重复执行即可升级参数；安装前会校验素材，并拒绝覆盖 Label 不同的 plist。
+- `ProgramArguments` 指向 `launchd/Turing 桌宠.app/Contents/MacOS/TuringDeskPet`：一个无 Dock 图标的最小后台 `.app` 包装器（`LSUIElement`，自带橘猫图标），由启动脚本 `exec` 项目 `.venv/bin/python -m pet.daemon`。系统「登录项与扩展」里显示的是 `Turing 桌宠` 和图标，而不是 `python`。
+- 本机当前已安装并运行，启动参数为 `--pet ~/Downloads/abg.zip`（ABG 素材，第三方文件不入库）。LaunchAgent 运行时不要再手动启动第二个 `pet.daemon`：屏幕只有一个写者；需要手动调试时先 `uninstall` 或 `launchctl bootout`。
+- 安装/卸载逻辑有临时目录和假 `launchctl` 单测；本机已用 `launchctl print`（应用包装器为 running）、日志「屏幕已连接」、0600 socket 和 `sfltool dumpbtm`（后台项目名称 `Turing 桌宠`）确认运行。
+
 ## 状态
 
 - [x] 技术方案
 - [x] 阶段一：`petd` + 屏幕（协议、状态机、渲染、驱动、假事件 CLI、测试）
 - [x] 阶段二：DSH 插件（真实会话交互验收通过）
 - [ ] 阶段三：Codex hooks（已实现并安装，待信任后做交互式 CLI/桌面验收）
-- [ ] 阶段四：LaunchAgent 与安装
+- [ ] 阶段四：LaunchAgent 与安装（已实现并安装，待确认）

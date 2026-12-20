@@ -13,7 +13,7 @@
 
 ## 当前阶段（2026-12-20）
 
-阶段一（`petd` + 屏幕）和阶段二（DSH Host 插件）已确认（真实会话验收通过）。阶段三（Codex hooks）已实现、单测通过并合并写入 `~/.codex/hooks.json`，待用户在 Codex 审核信任后做交互式 CLI/桌面验收。阶段四（LaunchAgent）尚未开始，等用户确认后再进入。
+阶段一（`petd` + 屏幕）和阶段二（DSH Host 插件）已确认（真实会话验收通过）。阶段三（Codex hooks）已实现、单测通过并合并写入 `~/.codex/hooks.json`，待用户在 Codex 审核信任后做交互式 CLI/桌面验收。阶段四 LaunchAgent 已通过 `launchd/Turing 桌宠.app` 后台应用包装器安装为当前用户的登录服务（登录项显示 `Turing 桌宠` 与自定义图标），本机使用用户提供的 `~/Downloads/abg.zip`（第三方素材不入库），待用户确认；安装器不修改其他 LaunchAgent。
 
 ## 不变量
 
@@ -23,9 +23,9 @@
   - 所有 adapter 的序列化、连接、超时失败都只能影响自己，不能影响宿主。
 - **屏幕只有一个写者**：只有 `petd` 打开 USB 屏。整屏刷新约 2–3 秒；只有场景不变时才按 1 fps 刷桌宠局部矩形，场景或文案变化必须整屏重绘，禁止按 token 更新或更高频动画。写屏期间把新事件攒起来，下一帧只发最新画面。
 - **屏幕 quirks**（来自 simple-turing-3.5 实机验证，不要「顺手修正」）：VID:PID `1a86:5722`，interface 1，bulk OUT `0x03`，IN `0x82`；初始化顺序为 HELLO → ScreenOn → 亮度 → 11 字节方向命令（`buf[6] = 103`，反向横屏）；不要在横屏后 Clear，不要发 Reset；每条命令独立 USB transfer，命令与像素数据间隔 10 ms，像素按 4096 字节分块。
-- **亮度与素材**：默认亮度 100%，`-b/--brightness 0-100` 可配；`--pet DIR` 只读本地 Petdex v1/v2 网格或 v3 atlas。有动画时只在桌宠矩形内按 1 fps 循环各状态的帧序列，单帧素材保持静止，缺失状态整组回退 `idle`；素材路径不得出目录、不联网下载，第三方美术不提交仓库。
+- **亮度与素材**：默认亮度 100%，`-b/--brightness 0-100` 可配；`--pet PATH` 只读本地 Petdex v1/v2 网格或 v3 atlas（目录、`pet.json` 或 zip）。zip 先校验成员路径再解压到临时目录读取并清理；素材路径不得出目录、不联网下载，第三方美术不提交仓库。有动画时只在桌宠矩形内按 1 fps 循环各状态的帧序列，单帧素材保持静止，缺失状态整组回退 `idle`。
 - **本地隐私**：daemon 只监听 Unix socket（权限 0600），不联网；不把 prompt、工具参数、模型输出写日志，只保留显示状态所需的短文本。
-- **不碰已有配置**：不能覆盖 `~/.codex/config.toml` 的 `notify`（被 Computer Use 占用）；不能改 DSH 安装目录或手改 DSH profile；DSH 插件通过官方插件安装流程；Codex hooks 写 `~/.codex/hooks.json`，且需要用户在 Codex 里审核信任。
+- **不碰已有配置**：不能覆盖 `~/.codex/config.toml` 的 `notify`（被 Computer Use 占用）；不能改 DSH 安装目录或手改 DSH profile；DSH 插件通过官方插件安装流程；Codex hooks 写 `~/.codex/hooks.json`，且需要用户在 Codex 里审核信任；LaunchAgent 安装器只操作 `com.turing-desk-pet.daemon` 和其 plist，不改旧的 `com.turing.screen.off` 或其他 LaunchAgent。
 - **不做过度抽象**：没有配置界面、插件系统、多屏幕/多平台支持；先跑通「macOS + DSH + Codex + 这块屏」。
 
 ## 目录
@@ -33,6 +33,7 @@
 - `pet/`：daemon（socket、状态机、调度、渲染）、屏幕驱动、Petdex 素材加载（`pets.py`）
 - `dsh-plugin/`：DSH Host 插件包
 - `codex-hooks/`：Codex hook 适配入口
+- `launchd/`：LaunchAgent 安装、卸载脚本与 `Turing 桌宠.app` 后台包装器
 - `assets/`：桌宠素材
 - `docs/`：方案与图（架构变化时同步改文档和 SVG）
 - `previews/`：内置橘猫的五态离线预览

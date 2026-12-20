@@ -398,12 +398,12 @@ function observe(requestId, waiting, next) {
   - **完成**：绿色勾；来源、会话标题、「已完成」（DSH completed）或「已结束」（Codex / 中性 result）。
   - **失败**：红色「出错了」；来源、标题、简短 error code/摘要（不超过一行，超出省略）。
 - 文本截断：标题最多约 18 个全角字符、摘要最多约 22 个，超出用省略号；去掉换行；不因为标题过长改变布局。渲染结果纯文本绘制，不解析 HTML/Markdown。
-- 配色与角色造型做成可替换素材（`assets/`）。默认是内置橘猫；也可以启动时用 `--pet DIR` 指定一份本地 Petdex 素材，不改代码即可换宠物。动画统一为 1 fps 且只更新桌宠矩形，不做按 token 或更高频的动画。
+- 配色与角色造型做成可替换素材（`assets/`）。默认是内置橘猫；也可以启动时用 `--pet PATH` 指定一份本地 Petdex 素材（目录或 zip 压缩包），不改代码即可换宠物。动画统一为 1 fps 且只更新桌宠矩形，不做按 token 或更高频的动画。
 - Petdex 素材加载规则（`pet/pets.py`）：
   - 支持旧版 `pet.json`（无 `schemaVersion`；`spriteVersionNumber` 省略按 1）：8 列网格，v1 为 8×9 行、v2 为 8×11 行，单帧 192×208，整张图等比缩放。`spritesheetPath` 缺省时在 `spritesheet.webp` / `spritesheet.png` 中查找。
   - 支持 `schemaVersion: 3` 的 `atlas`：校验声明尺寸、单帧尺寸、行列整除、状态名、`row`、`frames` 和可选 `frameDurationMs`；必须声明 `idle`，状态可以只声明一部分。其它 v3 扩展字段忽略。
   - `frame_for(kind)` 不传索引时仍返回静态代表帧（空闲→`idle` 第 1 帧，工作中→`running` 第 2 帧，等你处理→`waiting` 第 1 帧，完成→`jumping` 第 3 帧，失败→`failed` 第 1 帧），供单帧预览。daemon 动画从每组第 0 帧开始按 1 fps 循环：空闲→`idle`、工作中→`running`、等你处理→`waiting`、完成→`jumping`、失败→`failed`；帧索引按该组帧数取模，`frameDurationMs` 目前只校验不使用，单帧组不轮播。缺失状态时整组回退到 `idle` 帧序列。
-  - 素材必须是本地目录内的相对路径，拒绝网络 URL、绝对路径和目录逃逸；校验失败时 `petd` 打印中文原因并返回 1，不启动 daemon。`petd` 本身不下载素材；需要 Petdex 素材时由用户自行用官方 CLI 安装到本地（例如 `~/.codex/pets/<slug>/`）再传给 `--pet`。第三方素材不随本仓库分发，使用前确认授权。
+  - 素材可来自本地目录、`pet.json` 或 zip 压缩包（压缩包根目录直接放清单和精灵图，或只套一层目录）。目录/清单内的精灵路径必须是素材内的相对路径，拒绝网络 URL、绝对路径和目录逃逸；zip 会先逐项校验成员路径，拒绝绝对路径与上跳路径，再解压到临时目录读取，读取完即清理，不执行其中任何内容。校验失败时 `petd` 打印中文原因并返回 1，不启动 daemon。`petd` 本身不下载素材；需要 Petdex 素材时由用户自行用官方 CLI 安装到本地（例如 `~/.codex/pets/<slug>/`）或准备 zip 后再传给 `--pet`。第三方素材不随本仓库分发，使用前确认授权。
 - 场景对象（纯数据）→ 渲染器 → 480×320 PIL Image → RGB565 小端 → 屏幕。纯数据场景可被测试直接断言；渲染器可在无硬件时把图存成 PNG 做快照测试。
 
 ## 8. 进程、安装与运行
@@ -413,10 +413,10 @@ function observe(requestId, waiting, next) {
 ### 8.1 Python 环境与常驻进程
 
 - Python 3.12+（本机当前 3.14.6），项目内 `.venv`；`pip install pyusb Pillow numpy`。libusb 用 Homebrew 安装。
-- `petd` 模块入口：`.venv/bin/python -m pet.daemon [--brightness 0-100] [--pet DIR]`。不带参数时使用内置橘猫和 100% 亮度；`--pet` 指向包含 `pet.json` 与精灵图的本地目录。
-- LaunchAgent：`~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`，`Label=com.turing-desk-pet.daemon`，`ProgramArguments` 指向上面的解释器和模块，`RunAtLoad=true`、`KeepAlive=true`；工作目录为仓库路径；stdout/stderr 写 `~/Library/Logs/turing-desk-pet/`。
+- `petd` 模块入口：`.venv/bin/python -m pet.daemon [--brightness 0-100] [--pet PATH]`。不带参数时使用内置橘猫和 100% 亮度；`--pet` 指向本地素材目录、`pet.json` 或 zip 压缩包。
+- LaunchAgent：`~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`，`Label=com.turing-desk-pet.daemon`，`ProgramArguments` 指向仓库内最小后台应用包装器 `launchd/Turing 桌宠.app/Contents/MacOS/TuringDeskPet`（可带安装时指定的 `--pet` 参数），`RunAtLoad=true`、`KeepAlive=true`；工作目录为仓库路径；stdout/stderr 写 `~/Library/Logs/turing-desk-pet/petd.log` 与 `petd.err.log`。`.app` 带 `LSUIElement=true`、`CFBundleDisplayName=CFBundleName=Turing 桌宠` 和自定义橘猫 `AppIcon.icns`，启动脚本 `exec` 项目 `.venv/bin/python -m pet.daemon`，因此系统后台项目列表显示 `Turing 桌宠`，而不是 `python`。plist 由 `launchd/install.py` 生成。
 - 不要用 `KeepAlive` 配合会立刻退出的旧式脚本（旧的 `com.turing.screen.off` 循环熄屏就是这种模式），这里的 `petd` 是长期驻留进程。
-- 安装/升级后 `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`；停用用 `launchctl bootout gui/$UID/com.turing-desk-pet.daemon`。安装脚本请用户确认后再做。
+- 安装/升级：`.venv/bin/python launchd/install.py install [--pet PATH]`。脚本先校验素材、原子写入 plist，再 `launchctl bootout`（未加载时忽略）并 `launchctl bootstrap gui/$UID <plist>`；`bootout` 后立即 `bootstrap` 可能短暂返回 EIO，安装器最多重试 5 次、每次间隔 0.25 秒；重复执行即可替换素材。停用/卸载：`.venv/bin/python launchd/install.py uninstall`，执行 `bootout` 并删除 plist，保留日志和状态目录。脚本只操作本 Label，拒绝覆盖 Label 不同的已有 plist，不触碰其他 LaunchAgent。执行安装会短暂重启服务，需用户确认后再做。
 - 状态目录：`~/Library/Application Support/turing-desk-pet/`（0700，放 socket）；不需要数据库，不持久化会话状态。
 
 ### 8.2 DSH 插件安装
@@ -468,6 +468,7 @@ function observe(requestId, waiting, next) {
 | 状态机单测 | 纯函数 reducer + 注入 clock；用合成事件 | 优先级、去重、乱序 old-turn 忽略、TTL、排队、Codex pending 清理都有测试 |
 | 渲染快照 | 无硬件驱动保存 480×320 PNG | 五个场景（空闲/工作中/等你/完成/失败）和长标题截断符合布局；没有文字溢出 |
 | 素材加载 | 合成 Petdex v1/v2/v3 图集与错误清单，真实样例五态目检 | 尺寸、版本、状态、路径校验正确；缺失状态整组回退 idle 帧序列；按声明/网格帧数循环 |
+| 素材压缩包 | 合成 zip 直接打包与单层目录打包；错误归档 | 与目录素材加载结果一致；拒绝绝对/上跳路径、损坏归档和缺 `pet.json`，不向目录外解压 |
 | 动画与局部刷新 | reducer/渲染/driver 单测；真实 USB 屏逐秒发送内置橘猫局部帧 | 内置橘猫与 Petdex 的逐帧差分只在桌宠矩形内；场景变化整屏并从第 0 帧重计；单帧素材不刷新；局部约 0.45 秒、整屏约 1.9 秒；局部失败重连后整屏恢复 |
 | 协议测试 | 用本机假客户端往 socket 写 JSON Lines | 畸形/超长/未知事件被忽略；事件按预期驱动状态 |
 | 驱动冒烟 | 真机跑测试图 + 屏幕能显示 | 方向、颜色、分块正确；无花屏 |
@@ -475,6 +476,7 @@ function observe(requestId, waiting, next) {
 | Codex 集成 | CLI + 桌面版各跑一轮、一次需要审批的命令、用户中断 | hook 被触发且不阻塞回合；屏幕按 5.2 更新；Stop 后显示「已结束」；审批后提示在 PostToolUse/Stop 清除 |
 | 故障 | daemon 未启动时跑 DSH/Codex；拔掉屏幕；重启 `petd` | 宿主正常；daemon 无崩溃；屏幕重连后恢复最新画面；重启后从空闲开始 |
 | 安装 | 按 8 节步骤从干净环境安装、卸载 | DSH 插件、hooks、LaunchAgent 都可逆，已有配置不受影响 |
+| LaunchAgent | 安装器单测；本机 `launchctl` 真实加载并查看进程与日志 | plist 的 `RunAtLoad` / `KeepAlive` / 应用包装器参数 / 日志路径正确；`bootout`→`bootstrap` （含瞬时失败重试）成功且不覆盖无关 plist；`launchctl print` 为 running、`petd.err.log` 出现「屏幕已连接」、socket 为 0600；`sfltool dumpbtm` 中后台项目名称为 `Turing 桌宠`；`--pet ~/Downloads/abg.zip` 的 ABG 图集离线渲染核对通过 |
 
 真机验收必须包括 DSH 的自动审批和人工审批两种情况，以及 Codex 的等待提示清除时机；这是当前方案里仅有的两个依赖运行时验证的假设。
 
@@ -491,7 +493,7 @@ function observe(requestId, waiting, next) {
 
 第一版按下面的默认值实现，之后仍可按需要调整：
 
-- 宠物形象/画风：默认使用内置橘猫；可用 `--pet DIR` 加载本地 Petdex v1/v2/v3 图集。桌宠动画每秒 1 帧，场景变化立即整屏重绘，其余时间只刷新桌宠矩形；单帧素材保持静止。
+- 宠物形象/画风：默认使用内置橘猫；可用 `--pet PATH` 加载本地 Petdex v1/v2/v3 图集（目录或 zip 压缩包）。桌宠动画每秒 1 帧，场景变化立即整屏重绘，其余时间只刷新桌宠矩形；单帧素材保持静止。
 - 完成提醒展示 20 秒，失败提醒 30 秒；等待不会自动消失。
 - 只显示顶层会话，子代理不单独提醒；多个并行任务显示数量，不轮流翻页。
 - 只做这块 480×320 横屏；亮度默认 100%，可用 `-b/--brightness 0-100` 配置。
