@@ -8,6 +8,7 @@ import stat
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -16,10 +17,12 @@ from PIL import Image
 from pet.config import DisplaySettings
 from pet.daemon import DaemonError, PetDaemon, monotonic_ms
 from pet.display import DisplayError
+from pet.header import HeaderInfo, build_header
 from pet.model import PetModel, SceneKind
 from pet.pets import PetAtlas
 from pet.protocol import encode_event
 from pet.render import pet_region, render
+from pet.weather import Weather, write_weather
 from tests.helpers import ev
 
 
@@ -124,6 +127,8 @@ def make_daemon(
     retry: float = 0.05,
     animation: int = 60_000,
     pet=None,
+    wall_clock=None,
+    weather_path=None,
 ) -> PetDaemon:
     logs = logs if logs is not None else []
     return PetDaemon(
@@ -134,6 +139,8 @@ def make_daemon(
         retry_seconds=retry,
         animation_interval_ms=animation,
         pet=pet,
+        wall_clock=wall_clock,
+        weather_path=weather_path,
         log=logs.append,
     )
 
@@ -551,3 +558,83 @@ def test_partial_refresh_failure_reopens_with_full_redraw(short_tmp) -> None:
         assert patch.size == (right - left, bottom - top)
         assert any("模拟局部写屏失败" in line for line in logs)
         assert "屏幕已连接" in logs
+
+
+def test_minute_boundary_wakes_idle_daemon_for_full_header_refresh(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    backend = FakeBackend()
+    start = datetime(2026, 12, 21, 1, 5, 59, 300_000, tzinfo=timezone(timedelta(hours=8)))
+    base = time.monotonic()
+    # 两倍速的墙上时钟：首帧仍在 01:05，约 0.7 秒后自动跨到 01:06。
+    wall_clock = lambda: start + timedelta(seconds=(time.monotonic() - base) * 2)
+    daemon = make_daemon(path, backend, animation=60_000, wall_clock=wall_clock)
+
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        wait_until(lambda: len(backend.shows) >= 2, timeout=2)
+        scene = daemon._model.current_scene
+        assert scene.kind is SceneKind.IDLE
+        assert backend.shows[0].tobytes() == render(
+            scene,
+            header=HeaderInfo("12月21日 周一", "01:05", "天气 --", "unknown"),
+        ).tobytes()
+        assert backend.shows[1].tobytes() == render(
+            scene,
+            header=HeaderInfo("12月21日 周一", "01:06", "天气 --", "unknown"),
+        ).tobytes()
+        assert backend.regions == []
+        assert len(backend.shows) == 2
+
+
+def test_updated_weather_cache_triggers_full_redraw(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    weather_path = short_tmp / "weather.json"
+    backend = FakeBackend()
+    now = datetime(2026, 12, 21, 1, 5, 20, tzinfo=timezone(timedelta(hours=8)))
+    daemon = make_daemon(
+        path,
+        backend,
+        animation=60_000,
+        wall_clock=lambda: now,
+        weather_path=weather_path,
+    )
+
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        scene = daemon._model.current_scene
+        assert backend.shows[0].tobytes() == render(
+            scene,
+            header=HeaderInfo("12月21日 周一", "01:05", "天气 --", "unknown"),
+        ).tobytes()
+
+        fresh = Weather("北京", "小雨", "rain", 3, int(now.timestamp()))
+        write_weather(weather_path, fresh)
+        # 顶层循环收到任意 socket 活动会重新读取时钟和天气缓存。
+        send_raw(path, b"not-json\n")
+        wait_until(lambda: len(backend.shows) >= 2)
+        assert backend.shows[1].tobytes() == render(
+            scene,
+            header=build_header(now, fresh),
+        ).tobytes()
+        assert backend.regions == []
+
+
+def test_unavailable_weather_keeps_placeholder_header(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    weather_path = short_tmp / "weather.json"
+    weather_path.write_text("{broken", encoding="utf-8")
+    backend = FakeBackend()
+    now = datetime(2026, 12, 21, 1, 5, 20, tzinfo=timezone(timedelta(hours=8)))
+    daemon = make_daemon(
+        path,
+        backend,
+        animation=60_000,
+        wall_clock=lambda: now,
+        weather_path=weather_path,
+    )
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        assert backend.shows[0].tobytes() == render(
+            daemon._model.current_scene,
+            header=HeaderInfo("12月21日 周一", "01:05", "天气 --", "unknown"),
+        ).tobytes()

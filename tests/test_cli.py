@@ -30,9 +30,11 @@ def test_main_wires_brightness_and_pet_into_daemon(monkeypatch) -> None:
     sentinel = object()
 
     class StubDaemon:
-        def __init__(self, *, backend_factory, pet=None) -> None:
+        def __init__(self, *, backend_factory, pet=None, wall_clock=None, weather_path=None) -> None:
             captured["backend_factory"] = backend_factory
             captured["pet"] = pet
+            captured["wall_clock"] = wall_clock
+            captured["weather_path"] = weather_path
 
         def serve_forever(self) -> None:
             captured["served"] = True
@@ -45,6 +47,8 @@ def test_main_wires_brightness_and_pet_into_daemon(monkeypatch) -> None:
     assert captured["served"] is True
     assert captured["pet"] is sentinel
     assert captured["backend_factory"]() == ("screen", 37)
+    assert captured["wall_clock"] is daemon_module.local_now
+    assert captured["weather_path"] == daemon_module.default_weather_path()
 
     assert daemon_module.main([]) == 0
     assert captured["pet"] is None

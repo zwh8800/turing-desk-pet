@@ -23,6 +23,9 @@ SOCKET_MAX_LINE_BYTES = 16 * 1024
 CLIENT_TIMEOUT_SECONDS = 0.1
 SCREEN_RETRY_SECONDS = 5.0
 PET_ANIMATION_INTERVAL_MS = 1_000
+WEATHER_REFRESH_SECONDS = 600
+WEATHER_FETCH_TIMEOUT_SECONDS = 5.0
+WEATHER_MAX_AGE_SECONDS = 2 * 60 * 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +46,10 @@ def state_dir() -> Path:
 
 def default_socket_path() -> Path:
     return state_dir() / "petd.sock"
+
+
+def default_weather_path() -> Path:
+    return state_dir() / "weather.json"
 
 
 def ensure_state_dir() -> Path:

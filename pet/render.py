@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -10,6 +11,7 @@ import numpy as np
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont
 
 from .config import SCREEN_HEIGHT, SCREEN_WIDTH
+from .header import HeaderInfo
 from .model import Scene, SceneKind
 from .pets import PetAtlas
 from .protocol import plain_text
@@ -342,7 +344,153 @@ def _draw_badge(p: _Painter, scene: Scene) -> None:
     p.text(x0 + width / 2 + 8, (y0 + y1) / 2, label, size=12, weight="bold", fill=text, anchor="mm")
 
 
-def _draw_top_bar(p: _Painter, scene: Scene) -> None:
+def _draw_weather_icon(p: _Painter, kind: str, x: float, y: float, size: float) -> None:
+    """在顶栏 (x, y) 左上角画约 size×size 的天气图标；方案 A 的 17px 小图标。"""
+
+    def oval(x0: float, y0: float, x1: float, y1: float, fill: str) -> None:
+        p.draw.ellipse(p.box(x + x0 * size, y + y0 * size, x + x1 * size, y + y1 * size), fill=fill)
+
+    def cloud(fill: str, *, lift: float = 0.0) -> None:
+        oval(0.06, 0.48 - lift, 0.54, 0.85 - lift, fill)
+        oval(0.25, 0.36 - lift, 0.66, 0.81 - lift, fill)
+        oval(0.48, 0.28 - lift, 0.91, 0.74 - lift, fill)
+        p.draw.rounded_rectangle(
+            p.box(x + 0.06 * size, y + (0.56 - lift) * size, x + 0.92 * size, y + (0.86 - lift) * size),
+            radius=round(0.14 * size * SCALE),
+            fill=fill,
+        )
+
+    def sun(cx: float, cy: float, radius: float) -> None:
+        p.draw.ellipse(
+            p.box(x + (cx - radius) * size, y + (cy - radius) * size, x + (cx + radius) * size, y + (cy + radius) * size),
+            fill="#FACC15",
+        )
+
+    def rays(cx: float, cy: float) -> None:
+        for angle in range(0, 360, 45):
+            radians = math.radians(angle)
+            dx, dy = math.cos(radians), math.sin(radians)
+            p.line(
+                [
+                    (x + (cx + dx * 0.34) * size, y + (cy + dy * 0.34) * size),
+                    (x + (cx + dx * 0.45) * size, y + (cy + dy * 0.45) * size),
+                ],
+                fill="#F59E0B",
+                width=0.075 * size,
+            )
+
+    if kind == "clear":
+        sun(0.50, 0.50, 0.23)
+        rays(0.50, 0.50)
+    elif kind == "partly":
+        sun(0.69, 0.30, 0.22)
+        rays(0.69, 0.30)
+        cloud("#60A5FA")
+    elif kind == "rain":
+        cloud("#60A5FA", lift=0.05)
+        for offset in (0.30, 0.50, 0.70):
+            p.line(
+                [
+                    (x + offset * size, y + 0.90 * size),
+                    (x + (offset - 0.04) * size, y + 1.04 * size),
+                ],
+                fill="#38BDF8",
+                width=0.08 * size,
+            )
+    elif kind == "snow":
+        cloud("#93C5FD", lift=0.05)
+        for offset, drop_y in ((0.30, 0.98), (0.50, 1.04), (0.70, 0.98)):
+            p.draw.ellipse(
+                p.box(
+                    x + (offset - 0.055) * size,
+                    y + (drop_y - 0.055) * size,
+                    x + (offset + 0.055) * size,
+                    y + (drop_y + 0.055) * size,
+                ),
+                fill="#60A5FA",
+            )
+    elif kind == "fog":
+        for start_x, end_x, row_y in ((0.16, 0.84, 0.34), (0.08, 0.92, 0.58), (0.22, 0.78, 0.82)):
+            p.line(
+                [(x + start_x * size, y + row_y * size), (x + end_x * size, y + row_y * size)],
+                fill="#94A3B8",
+                width=0.09 * size,
+            )
+    elif kind == "thunder":
+        cloud("#64748B", lift=0.08)
+        p.draw.polygon(
+            [
+                p.point(x + 0.55 * size, y + 0.80 * size),
+                p.point(x + 0.41 * size, y + 0.99 * size),
+                p.point(x + 0.53 * size, y + 0.97 * size),
+                p.point(x + 0.47 * size, y + 1.15 * size),
+                p.point(x + 0.64 * size, y + 0.92 * size),
+                p.point(x + 0.52 * size, y + 0.94 * size),
+            ],
+            fill="#F59E0B",
+        )
+    else:  # cloudy / unknown：灰蓝云，不靠颜色误导成晴天。
+        cloud("#94A3B8", lift=0.04)
+
+
+def _draw_header_info(p: _Painter, scene: Scene, header: HeaderInfo) -> None:
+    """方案 A：日期、时间、分隔、天气图标与天气文案在顶栏中间居中。"""
+
+    center_x = 242.0
+    baseline_y = 24.0
+    gap_date_time = 6.0
+    gap_divider = 11.0
+    divider_width = 0.8
+    divider_height = 18.0
+    icon_size = 17.0
+    gap_icon = 4.0
+    brand_width = _font_at(13, "bold").getlength("Turing 桌宠") / SCALE
+    window_left = 38.0 + brand_width + 10.0
+    badge_left = 456.0 - (64.0 if scene.kind == SceneKind.IDLE else 78.0)
+    max_width = 2.0 * min(center_x - window_left, badge_left - 10.0 - center_x)
+
+    date_size, time_size, weather_size = 12.5, 13.0, 12.5
+    for _ in range(8):
+        date_font = _font_at(date_size, "regular")
+        time_font = _font_at(time_size, "bold")
+        weather_font = _font_at(weather_size, "regular")
+        date_width = date_font.getlength(header.date_text) / SCALE
+        time_width = time_font.getlength(header.time_text) / SCALE
+        weather_width = weather_font.getlength(header.weather_text) / SCALE
+        total_width = (
+            date_width
+            + gap_date_time
+            + time_width
+            + gap_divider
+            + divider_width
+            + gap_divider
+            + icon_size
+            + gap_icon
+            + weather_width
+        )
+        if total_width <= max_width:
+            break
+        factor = max(0.86, max_width / total_width * 0.99)
+        date_size *= factor
+        time_size *= factor
+        weather_size *= factor
+
+    start_x = center_x - total_width / 2.0
+    p.text(start_x, baseline_y, header.date_text, size=date_size, fill="#64748B")
+    x = start_x + date_width + gap_date_time
+    p.text(x, baseline_y - 0.3, header.time_text, size=time_size, weight="bold", fill=p.palette.accent_dark)
+    x += time_width + gap_divider
+    p.draw.rectangle(
+        p.box(x, baseline_y - divider_height / 2.0, x + divider_width, baseline_y + divider_height / 2.0),
+        fill="#CBD5E1",
+    )
+    x += divider_width + gap_divider
+    _draw_weather_icon(p, header.weather_kind, x, baseline_y - icon_size / 2.0, icon_size)
+    x += icon_size + gap_icon
+    p.text(x, baseline_y, header.weather_text, size=weather_size, fill="#475569")
+
+
+def _draw_top_bar(p: _Painter, scene: Scene, header: HeaderInfo | None = None) -> None:
     accent = p.palette.accent_dark
     # 品牌小星点
     p.ellipse(24, 24, 4.2, 4.2, fill="#F59E0B")
@@ -350,6 +498,8 @@ def _draw_top_bar(p: _Painter, scene: Scene) -> None:
     p.ellipse(30, 20.5, 1.5, 1.5, fill="#FBBF24")
     p.ellipse(24, 15.5, 1.2, 1.2, fill="#FCD34D")
     p.text(38, 24, "Turing 桌宠", size=13, weight="bold", fill="#475569")
+    if header is not None:
+        _draw_header_info(p, scene, header)
     divider = _mix(p.palette.bg_top, accent, 0.14)
     p.line([(0, 48), (SCREEN_WIDTH, 48)], fill=divider, width=1, round_caps=False)
     _draw_badge(p, scene)
@@ -678,13 +828,19 @@ def pet_region(pet: PetAtlas | None = None) -> tuple[int, int, int, int]:
     return _PET_REGION_PETDEX if pet is not None else _PET_REGION_BUILTIN
 
 
-def render(scene: Scene, pet: PetAtlas | None = None, tick: int = 0) -> Image.Image:
+def render(
+    scene: Scene,
+    pet: PetAtlas | None = None,
+    tick: int = 0,
+    *,
+    header: HeaderInfo | None = None,
+) -> Image.Image:
     palette = _PALETTES[scene.kind]
     painter = _Painter(palette)
     accent = _rgb(palette.accent)
     painter.soft_circle(442, 62, 104, palette.accent, 22, 18)
     painter.soft_circle(20, 312, 84, palette.accent, 18, 18)
-    _draw_top_bar(painter, scene)
+    _draw_top_bar(painter, scene, header)
     _draw_pet(painter, scene, pet, tick)
     _draw_card(painter, scene)
     background = _gradient(palette)
@@ -693,7 +849,14 @@ def render(scene: Scene, pet: PetAtlas | None = None, tick: int = 0) -> Image.Im
     return background.convert("RGB")
 
 
-def render_png(scene: Scene, path: str | Path) -> None:
+def render_png(
+    scene: Scene,
+    path: str | Path,
+    *,
+    pet: PetAtlas | None = None,
+    tick: int = 0,
+    header: HeaderInfo | None = None,
+) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    render(scene).save(path, "PNG")
+    render(scene, pet, tick, header=header).save(path, "PNG")
