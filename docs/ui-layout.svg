@@ -1,0 +1,309 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="1130" viewBox="0 0 1060 1130" role="img" aria-labelledby="uiTitle uiDesc">
+  <title id="uiTitle">Turing 桌宠 · 屏幕布局草图</title>
+  <desc id="uiDesc">480×320 屏幕的五个场景布局：等你处理、工作中、已完成、出错了、空闲。左侧宠物，右侧状态卡，顶栏右侧为来源标记。</desc>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+      .mono { font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; }
+    </style>
+
+    <linearGradient id="waitBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff8ea"/>
+      <stop offset="1" stop-color="#ffe6bd"/>
+    </linearGradient>
+    <linearGradient id="workBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eff7ff"/>
+      <stop offset="1" stop-color="#dbeafe"/>
+    </linearGradient>
+    <linearGradient id="doneBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f3fdf6"/>
+      <stop offset="1" stop-color="#d9fbe5"/>
+    </linearGradient>
+    <linearGradient id="failBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff3f4"/>
+      <stop offset="1" stop-color="#ffe1e5"/>
+    </linearGradient>
+    <linearGradient id="idleBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f8f6ff"/>
+      <stop offset="1" stop-color="#ebe5ff"/>
+    </linearGradient>
+
+    <filter id="frameShadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="9" stdDeviation="12" flood-color="#1f2937" flood-opacity="0.14"/>
+    </filter>
+    <filter id="cardShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.10"/>
+    </filter>
+
+    <!-- 通用顶栏品牌 -->
+    <g id="brand">
+      <circle cx="28" cy="24" r="4.5" fill="#f59e0b"/>
+      <circle cx="22.5" cy="21" r="1.3" fill="#fbbf24"/>
+      <circle cx="34" cy="21" r="1.3" fill="#fbbf24"/>
+      <text x="40" y="29" class="sans" font-size="12.5" font-weight="700" fill="#475569" letter-spacing="0.3">Turing 桌宠</text>
+    </g>
+
+    <!-- 宠物身体（原点在宠物中心） -->
+    <g id="petBase">
+      <ellipse cx="0" cy="68" rx="48" ry="7" fill="#7c2d12" opacity="0.13"/>
+      <path d="M42,26 C68,16 70,-14 44,-26 C30,-33 20,-30 14,-22" fill="none" stroke="#e0883f" stroke-width="14" stroke-linecap="round"/>
+      <path d="M-32,-50 L-40,-90 L-6,-66 Z" fill="#f4a261" stroke="#c97b2e" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M32,-52 L58,-86 L54,-42 Z" fill="#f4a261" stroke="#c97b2e" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M-28,-61 L-33,-81 L-15,-66 Z" fill="#ffd9b3"/>
+      <path d="M38,-62 L51,-79 L49,-53 Z" fill="#ffd9b3"/>
+      <path d="M-48,8 C-57,-30 -39,-62 0,-65 C39,-68 58,-40 51,0 C46,36 32,57 1,58 C-31,58 -45,38 -48,8 Z" fill="#f4a261" stroke="#c97b2e" stroke-width="2.5"/>
+      <ellipse cx="0" cy="28" rx="31" ry="32" fill="#fff3e0" opacity="0.95"/>
+      <ellipse cx="-25" cy="16" rx="7.5" ry="4.5" fill="#fb9a9a" opacity="0.55"/>
+      <ellipse cx="25" cy="16" rx="7.5" ry="4.5" fill="#fb9a9a" opacity="0.55"/>
+      <path d="M-44,-4 L-62,-9 M-44,4 L-62,7 M44,-4 L62,-9 M44,4 L62,7" fill="none" stroke="#c97b2e" stroke-width="1.5" stroke-linecap="round" opacity="0.65"/>
+    </g>
+
+    <!-- 各种表情（相对宠物中心） -->
+    <g id="faceOpen">
+      <ellipse cx="-18" cy="-10" rx="5" ry="6.2" fill="#3b2314"/>
+      <ellipse cx="18" cy="-10" rx="5" ry="6.2" fill="#3b2314"/>
+      <circle cx="-16.5" cy="-12.2" r="1.6" fill="#ffffff"/>
+      <circle cx="19.5" cy="-12.2" r="1.6" fill="#ffffff"/>
+      <path d="M-2.6,1 L2.6,1 L0,4.2 Z" fill="#7c2d12"/>
+      <path d="M-5,7 Q0,11 5,7" fill="none" stroke="#7c2d12" stroke-width="2" stroke-linecap="round"/>
+    </g>
+
+    <g id="faceWide">
+      <ellipse cx="-18" cy="-10" rx="6.5" ry="8.5" fill="#3b2314"/>
+      <ellipse cx="18" cy="-10" rx="6.5" ry="8.5" fill="#3b2314"/>
+      <circle cx="-15.5" cy="-13" r="2.2" fill="#ffffff"/>
+      <circle cx="20.5" cy="-13" r="2.2" fill="#ffffff"/>
+      <path d="M-27,-24 Q-18,-28 -11,-24 M11,-24 Q18,-28 26,-24" fill="none" stroke="#7c2d12" stroke-width="1.8" stroke-linecap="round"/>
+      <ellipse cx="0" cy="8" rx="3" ry="4" fill="#7c2d12"/>
+      <path d="M40,-43 C46,-34 46,-28 40,-28 C34,-28 34,-34 40,-43 Z" fill="#7dd3fc" stroke="#38bdf8" stroke-width="1.4"/>
+    </g>
+
+    <g id="faceWork">
+      <ellipse cx="-18" cy="-10" rx="4.6" ry="5.8" fill="#3b2314"/>
+      <ellipse cx="18" cy="-10" rx="4.6" ry="5.8" fill="#3b2314"/>
+      <circle cx="-16.6" cy="-12" r="1.4" fill="#ffffff"/>
+      <circle cx="19.4" cy="-12" r="1.4" fill="#ffffff"/>
+      <circle cx="-18" cy="-10" r="10.2" fill="none" stroke="#334155" stroke-width="2"/>
+      <circle cx="18" cy="-10" r="10.2" fill="none" stroke="#334155" stroke-width="2"/>
+      <path d="M-7.8,-10 Q0,-14 7.8,-10" fill="none" stroke="#334155" stroke-width="2"/>
+      <path d="M-4,8 Q0,11 4,8" fill="none" stroke="#7c2d12" stroke-width="2" stroke-linecap="round"/>
+    </g>
+
+    <g id="faceDone">
+      <path d="M-25,-10 Q-18,-17 -11,-10 M11,-10 Q18,-17 25,-10" fill="none" stroke="#3b2314" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M-6,5 Q0,12 6,5" fill="none" stroke="#7c2d12" stroke-width="2.2" stroke-linecap="round"/>
+    </g>
+
+    <g id="faceFail">
+      <path d="M-23,-15 L-13,-5 M-23,-5 L-13,-15 M13,-15 L23,-5 M13,-5 L23,-15" fill="none" stroke="#3b2314" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M-6,10 Q0,4 6,10" fill="none" stroke="#7c2d12" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="M40,-43 C46,-34 46,-28 40,-28 C34,-28 34,-34 40,-43 Z" fill="#7dd3fc" stroke="#38bdf8" stroke-width="1.4"/>
+    </g>
+
+    <g id="faceSleep">
+      <path d="M-25,-10 Q-18,-15 -11,-10 M11,-10 Q18,-15 25,-10" fill="none" stroke="#3b2314" stroke-width="2.3" stroke-linecap="round"/>
+      <ellipse cx="0" cy="7" rx="2.4" ry="3" fill="#7c2d12" opacity="0.8"/>
+    </g>
+  </defs>
+
+  <!-- 背景 -->
+  <rect width="1060" height="1130" fill="#f5f2e9"/>
+
+  <!-- 页头 -->
+  <text x="40" y="48" class="sans" font-size="28" font-weight="700" fill="#1e293b">屏幕布局草图 · 480×320</text>
+  <text x="40" y="76" class="sans" font-size="13.5" fill="#64748b">左侧宠物 · 右侧状态卡 · 顶栏右侧来源标记 · 状态改变才刷屏（非最终视觉）</text>
+
+  <!-- ================= 01 · 等你处理 ================= -->
+  <text x="40" y="108" class="sans" font-size="13" font-weight="700" fill="#92400e">01 · 等你处理</text>
+  <text x="520" y="108" text-anchor="end" class="sans" font-size="12" fill="#94a3b8">最高优先级 · 不自动消失</text>
+  <g transform="translate(40,118)">
+    <rect width="480" height="320" rx="24" fill="url(#waitBg)" filter="url(#frameShadow)"/>
+    <circle cx="440" cy="70" r="96" fill="#f59e0b" opacity="0.08"/>
+    <circle cx="60" cy="300" r="70" fill="#fb923c" opacity="0.06"/>
+    <use href="#brand"/>
+    <line x1="0" y1="48" x2="480" y2="48" stroke="#92400e" stroke-opacity="0.10"/>
+
+    <!-- 来源 badge -->
+    <rect x="380" y="14" width="78" height="26" rx="13" fill="#ccfbf1" stroke="#99f6e4"/>
+    <circle cx="396" cy="27" r="3.2" fill="#0d9488"/>
+    <text x="421" y="31" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#0f766e">DSH</text>
+
+    <!-- 宠物 -->
+    <g transform="translate(102,192)">
+      <use href="#petBase"/>
+      <use href="#faceWide"/>
+    </g>
+
+    <!-- 状态卡 -->
+    <rect x="184" y="64" width="278" height="200" rx="20" fill="#ffffff" fill-opacity="0.93" stroke="#f3cf86" stroke-width="1.5" filter="url(#cardShadow)"/>
+    <circle cx="207" cy="91" r="4.5" fill="#f59e0b"/>
+    <text x="218" y="96" class="sans" font-size="12.5" font-weight="700" fill="#b45309">等你处理</text>
+    <circle cx="436" cy="91" r="13" fill="#fbbf24"/>
+    <text x="436" y="96" text-anchor="middle" class="sans" font-size="15" font-weight="800" fill="#78350f">!</text>
+    <text x="204" y="138" class="sans" font-size="21" font-weight="700" fill="#1f2937">修复登录失败</text>
+    <text x="204" y="165" class="sans" font-size="13.5" fill="#475569">需要你批准：运行 shell 命令</text>
+    <rect x="204" y="188" width="136" height="29" rx="14.5" fill="#fef3c7"/>
+    <text x="272" y="207" text-anchor="middle" class="sans" font-size="11.5" font-weight="600" fill="#92400e">还有 2 个等待</text>
+    <text x="204" y="246" class="sans" font-size="11" fill="#94a3b8">处理完自动消失 · 不自动超时</text>
+
+    <rect width="480" height="320" rx="24" fill="none" stroke="#243244" stroke-width="6"/>
+  </g>
+
+  <!-- ================= 02 · 工作中 ================= -->
+  <text x="540" y="108" class="sans" font-size="13" font-weight="700" fill="#1d4ed8">02 · 工作中</text>
+  <text x="1020" y="108" text-anchor="end" class="sans" font-size="12" fill="#94a3b8">多个会话时显示数量</text>
+  <g transform="translate(540,118)">
+    <rect width="480" height="320" rx="24" fill="url(#workBg)" filter="url(#frameShadow)"/>
+    <circle cx="60" cy="70" r="84" fill="#60a5fa" opacity="0.09"/>
+    <circle cx="430" cy="300" r="100" fill="#38bdf8" opacity="0.07"/>
+    <use href="#brand"/>
+    <line x1="0" y1="48" x2="480" y2="48" stroke="#1e3a8a" stroke-opacity="0.10"/>
+
+    <!-- 来源 badge -->
+    <rect x="380" y="14" width="78" height="26" rx="13" fill="#ccfbf1" stroke="#99f6e4"/>
+    <circle cx="396" cy="27" r="3.2" fill="#0d9488"/>
+    <text x="421" y="31" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#0f766e">DSH</text>
+
+    <!-- 宠物 + 笔记本 -->
+    <g transform="translate(102,190)">
+      <use href="#petBase"/>
+      <use href="#faceWork"/>
+      <rect x="-40" y="12" width="80" height="44" rx="5" fill="#334155"/>
+      <rect x="-33" y="18" width="66" height="32" rx="3" fill="#bae6fd"/>
+      <path d="M-24,27 h20 M-24,34 h30 M-24,41 h14" fill="none" stroke="#0369a1" stroke-width="2" stroke-linecap="round"/>
+      <rect x="-48" y="56" width="96" height="8" rx="4" fill="#94a3b8"/>
+    </g>
+
+    <!-- 状态卡 -->
+    <rect x="188" y="88" width="270" height="138" rx="20" fill="#ffffff" fill-opacity="0.9" stroke="#bae6fd" stroke-width="1.5" filter="url(#cardShadow)"/>
+    <circle cx="210" cy="115" r="4.5" fill="#0ea5e9"/>
+    <text x="221" y="120" class="sans" font-size="12.5" font-weight="700" fill="#0369a1">工作中</text>
+    <circle cx="414" cy="115" r="3" fill="#0ea5e9" opacity="0.95"/>
+    <circle cx="426" cy="115" r="3" fill="#0ea5e9" opacity="0.55"/>
+    <circle cx="438" cy="115" r="3" fill="#0ea5e9" opacity="0.25"/>
+    <text x="208" y="159" class="sans" font-size="21" font-weight="700" fill="#1f2937">重构支付模块</text>
+    <text x="208" y="188" class="sans" font-size="13" fill="#475569">2 个任务进行中</text>
+
+    <rect width="480" height="320" rx="24" fill="none" stroke="#243244" stroke-width="6"/>
+  </g>
+
+  <!-- ================= 03 · 已完成 ================= -->
+  <text x="40" y="478" class="sans" font-size="13" font-weight="700" fill="#15803d">03 · 已完成</text>
+  <text x="520" y="478" text-anchor="end" class="sans" font-size="12" fill="#94a3b8">约 20 秒后收起</text>
+  <g transform="translate(40,488)">
+    <rect width="480" height="320" rx="24" fill="url(#doneBg)" filter="url(#frameShadow)"/>
+    <circle cx="430" cy="70" r="90" fill="#22c55e" opacity="0.08"/>
+    <use href="#brand"/>
+    <line x1="0" y1="48" x2="480" y2="48" stroke="#14532d" stroke-opacity="0.10"/>
+
+    <!-- 来源 badge -->
+    <rect x="380" y="14" width="78" height="26" rx="13" fill="#ccfbf1" stroke="#99f6e4"/>
+    <circle cx="396" cy="27" r="3.2" fill="#0d9488"/>
+    <text x="421" y="31" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#0f766e">DSH</text>
+
+    <!-- 彩纸 -->
+    <path d="M54,126 l6,-8 M72,108 l3,-9 M158,112 l6,-6" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round" opacity="0.55"/>
+    <circle cx="46" cy="150" r="3" fill="#fb7185" opacity="0.55"/>
+    <circle cx="166" cy="148" r="2.5" fill="#38bdf8" opacity="0.55"/>
+
+    <!-- 宠物 + 完成徽章 -->
+    <g transform="translate(102,192)">
+      <use href="#petBase"/>
+      <use href="#faceDone"/>
+      <circle cx="46" cy="-44" r="16" fill="#22c55e" stroke="#ffffff" stroke-width="3"/>
+      <path d="M39,-44 L44,-39 L54,-50" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <!-- 状态卡 -->
+    <rect x="184" y="76" width="278" height="184" rx="20" fill="#ffffff" fill-opacity="0.93" stroke="#bbf7d0" stroke-width="1.5" filter="url(#cardShadow)"/>
+    <circle cx="207" cy="105" r="4.5" fill="#22c55e"/>
+    <text x="218" y="110" class="sans" font-size="12.5" font-weight="700" fill="#15803d">已完成</text>
+    <text x="204" y="152" class="sans" font-size="21" font-weight="700" fill="#1f2937">整理接口文档</text>
+    <text x="204" y="180" class="sans" font-size="13.5" fill="#475569">本轮任务已经结束</text>
+    <text x="204" y="232" class="sans" font-size="11" fill="#94a3b8">稍后自动收起</text>
+
+    <rect width="480" height="320" rx="24" fill="none" stroke="#243244" stroke-width="6"/>
+  </g>
+
+  <!-- ================= 04 · 出错了 ================= -->
+  <text x="540" y="478" class="sans" font-size="13" font-weight="700" fill="#b91c1c">04 · 出错了</text>
+  <text x="1020" y="478" text-anchor="end" class="sans" font-size="12" fill="#94a3b8">约 30 秒后收起</text>
+  <g transform="translate(540,488)">
+    <rect width="480" height="320" rx="24" fill="url(#failBg)" filter="url(#frameShadow)"/>
+    <circle cx="430" cy="70" r="90" fill="#f43f5e" opacity="0.07"/>
+    <use href="#brand"/>
+    <line x1="0" y1="48" x2="480" y2="48" stroke="#7f1d1d" stroke-opacity="0.10"/>
+
+    <!-- 来源 badge（Codex） -->
+    <rect x="380" y="14" width="78" height="26" rx="13" fill="#dbeafe" stroke="#bfdbfe"/>
+    <circle cx="396" cy="27" r="3.2" fill="#2563eb"/>
+    <text x="421" y="31" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#1d4ed8">Codex</text>
+
+    <!-- 宠物：X 眼 -->
+    <g transform="translate(102,192)">
+      <use href="#petBase"/>
+      <use href="#faceFail"/>
+      <g transform="rotate(-16) translate(4,-52)">
+        <rect x="-16" y="-5" width="32" height="10" rx="5" fill="#fde68a" stroke="#eab308" stroke-width="1.5"/>
+        <rect x="-5" y="-5" width="10" height="10" rx="2" fill="#fcd34d"/>
+      </g>
+    </g>
+
+    <!-- 状态卡 -->
+    <rect x="184" y="72" width="278" height="190" rx="20" fill="#ffffff" fill-opacity="0.93" stroke="#fecdd3" stroke-width="1.5" filter="url(#cardShadow)"/>
+    <circle cx="207" cy="101" r="4.5" fill="#ef4444"/>
+    <text x="218" y="106" class="sans" font-size="12.5" font-weight="700" fill="#b91c1c">出错了</text>
+    <path d="M429,91 L444,115 L414,115 Z" fill="#fca5a5"/>
+    <text x="429" y="111" text-anchor="middle" class="sans" font-size="12" font-weight="800" fill="#7f1d1d">!</text>
+    <text x="204" y="147" class="sans" font-size="21" font-weight="700" fill="#1f2937">跑集成测试</text>
+    <text x="204" y="176" class="mono" font-size="12.5" fill="#9f1239">rate_limit · 请求过于频繁</text>
+    <text x="204" y="200" class="sans" font-size="13" fill="#475569">请回到窗口查看详情</text>
+    <text x="204" y="241" class="sans" font-size="11" fill="#94a3b8">稍后自动收起</text>
+
+    <rect width="480" height="320" rx="24" fill="none" stroke="#243244" stroke-width="6"/>
+  </g>
+
+  <!-- ================= 05 · 空闲（缩小展示） ================= -->
+  <text x="40" y="858" class="sans" font-size="13" font-weight="700" fill="#6d28d9">05 · 空闲</text>
+  <g transform="translate(40,870) scale(0.625)">
+    <rect width="480" height="320" rx="24" fill="url(#idleBg)" filter="url(#frameShadow)"/>
+    <circle cx="430" cy="70" r="92" fill="#a78bfa" opacity="0.10"/>
+    <circle cx="40" cy="310" r="80" fill="#c4b5fd" opacity="0.16"/>
+    <use href="#brand"/>
+    <line x1="0" y1="48" x2="480" y2="48" stroke="#4c1d95" stroke-opacity="0.10"/>
+
+    <!-- 无来源 badge，仅状态 -->
+    <rect x="346" y="14" width="112" height="26" rx="13" fill="#ede9fe" stroke="#ddd6fe"/>
+    <circle cx="362" cy="27" r="3.2" fill="#8b5cf6"/>
+    <text x="410" y="31" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#6d28d9">空闲 · 无任务</text>
+
+    <g transform="translate(102,196)">
+      <use href="#petBase"/>
+      <use href="#faceSleep"/>
+    </g>
+    <text x="146" y="132" class="sans" font-size="18" font-weight="700" fill="#8b5cf6">z</text>
+    <text x="161" y="110" class="sans" font-size="23" font-weight="700" fill="#8b5cf6" opacity="0.8">z</text>
+    <text x="182" y="84" class="sans" font-size="30" font-weight="700" fill="#8b5cf6" opacity="0.6">Z</text>
+
+    <text x="196" y="164" class="sans" font-size="27" font-weight="700" fill="#4c1d95">休息中</text>
+    <text x="196" y="192" class="sans" font-size="13.5" fill="#6b7280">没有正在运行的任务</text>
+    <text x="196" y="238" class="sans" font-size="11" fill="#a8a29e">等待下一次工作或提醒</text>
+
+    <rect width="480" height="320" rx="24" fill="none" stroke="#243244" stroke-width="6"/>
+  </g>
+
+  <!-- ================= 备注 ================= -->
+  <rect x="380" y="870" width="640" height="206" rx="16" fill="#ffffff" stroke="#ddd7c9" filter="url(#frameShadow)"/>
+  <text x="400" y="897" class="sans" font-size="13" font-weight="700" fill="#334155">布局与行为备注</text>
+  <line x1="400" y1="906" x2="1000" y2="906" stroke="#e7e2d6"/>
+  <text x="400" y="927" class="sans" font-size="12" fill="#475569">· 左：宠物 · 右：状态卡 · 顶栏右：来源 badge（DSH 青绿 / Codex 蓝）</text>
+  <text x="400" y="950" class="sans" font-size="12" fill="#475569">· 等待超过 1 个：卡片内「还有 N 个等待」；其它状态显示会话数量</text>
+  <text x="400" y="973" class="sans" font-size="12" fill="#475569">· 优先级：等待 &gt; 失败 &gt; 完成 &gt; 工作中 &gt; 空闲；等待不会被新提醒挤掉</text>
+  <text x="400" y="996" class="sans" font-size="12" fill="#475569">· 停留：完成约 20 s、失败约 30 s（仅展示时计时）；排队超 10 min 丢弃</text>
+  <text x="400" y="1019" class="sans" font-size="12" fill="#475569">· 刷新：只有画面变化才整帧写屏（480×320 RGB565，约 2–3 秒）</text>
+  <text x="400" y="1042" class="sans" font-size="12" fill="#475569">· 造型和配色是可替换素材；v1 不做高频动画，不按 token 刷新</text>
+
+  <!-- 页脚 -->
+  <text x="40" y="1104" class="sans" font-size="12" fill="#94a3b8">布局草图 · 非最终视觉 · 2026-12-20</text>
+  <text x="1020" y="1104" text-anchor="end" class="sans" font-size="12" fill="#94a3b8">画框按 480×320 屏幕像素设计，缩小展示按比例</text>
+</svg>

@@ -1,0 +1,482 @@
+# 技术方案：Turing 桌宠
+
+> 状态：草案 v0.1，2026-12-20  
+> 第一目标平台：macOS  
+> 事件源：DSH（Host 插件）+ Codex（用户级 hooks）  
+> 屏幕：Turing Smart Screen 3.5"（480×320，USB bulk，反向横屏）
+
+## 1. 目标与边界
+
+### 1.1 要做什么
+
+把一块 480×320 的 Turing 3.5" USB 小屏变成电脑上的 AI 桌宠。用户在本机运行 DSH 或 Codex，任务开始后屏幕显示宠物在工作；任务完成、出错时弹出提示；需要用户批准或回答时，屏幕停在该提示上，直到用户处理。
+
+第一版只解决这一条链路：
+
+```text
+本机 DSH / Codex 的顶层会话
+        ↓ 事件
+        ↓ 状态
+480×320 屏幕上的桌宠场景
+```
+
+不要求用户盯着终端，也不要求桌面宠物去操作 DSH / Codex。
+
+### 1.2 第一版验收标准
+
+1. DSH 或 Codex 的顶层会话开始一轮任务后，屏幕在几秒内显示「工作中」状态（目标 ≤ 10 秒，包含一次正在进行的刷屏）。
+2. 任务结束显示完成提示；DSH 明确报错时显示失败提示；Codex 的 `Stop` 只显示「已结束」（它的 hook 不提供成功/失败）。
+3. 需要用户处理时显示「等你处理」，包含来源（DSH/Codex）、会话标题（或工作目录名）和一句话说明，例如「需要你批准 · 运行 shell 命令」。等待状态不自动消失，处理完才消失。
+4. 宿主的正常行为不因桌宠改变：审批结果不变、回答不变；daemon 没启动时，DSH / Codex 照常工作。
+5. 所有数据在本机进程间传递，不联网、不向第三方发送。
+6. 使用当前已经验证过的 USB bulk 驱动方式，真机能显示 480×320 的完整画面。
+
+### 1.3 第一版不做
+
+- Windows / Linux；其他型号或尺寸的屏幕；串口驱动。
+- DSH / Codex 之外的 agent 或工具。
+- 远程通知（手机推送、邮件、IM）、云端同步、远程查看。
+- 从屏幕反向控制 DSH / Codex（这块屏只显示，不做输入设备）。
+- 在屏幕上展示 token 流、消息正文、工具调用的完整参数。
+- 图形配置界面、插件系统、主题系统。
+- 子代理（DSH subagent / Codex Subagent）单独弹通知。
+
+先把「macOS + 这块屏 + DSH + Codex」做稳；以后要加东西，再在这个架构上加适配器，不提前抽象。
+
+## 2. 关键事实与约束
+
+下面的事实于 2026-12-20 在本机核实。实现时可以依赖它们；接口有变化时以运行中的实际接口为准。
+
+| 约束 | 事实 | 对方案的影响 |
+| --- | --- | --- |
+| 屏幕 | Turing Smart Screen / UsbMonitor 3.5"，VID:PID `1a86:5722`，interface 1，bulk OUT `0x03`，像素包 64 字节 | 直接走 USB bulk；不用 macOS 串口路径 |
+| 屏幕方向 | 需要 `ScreenOn`；方向命令 11 字节，`buf[6]=103` 为反向横屏（方向值 3） | 初始化必须包含 `ScreenOn` 并设置方向；像素格式和方向一起验证 |
+| 刷新速度 | 整屏 480×320 RGB565 为 307,200 字节，实测一张图约 2–3 秒（含初始化和传输） | 不能按 token 刷新，不能做高帧率动画；只在状态变化时渲染，合并连续变化 |
+| 屏幕 pitfalls | 横屏后调用 `Clear` 会把方向重置；发 `Reset` 可能被当作像素数据；每条命令要单独 USB transfer | 不调用 `Clear` / `Reset`；沿用已经跑通的驱动顺序与分块 |
+| DSH 扩展 | Host 插件能拿到运行中的事件：`session/event`、`approval/request`、`user-questions/request` 等 | DSH 侧用 Host 插件，不解析日志文件 |
+| DSH 结束事件 | `session/event` 的 `turn/end` 带 `TurnEndReason`：`completed` / `aborted` / `blocked` / `error` / `max-tokens` / `interrupted` / `forked` | 完成、失败、中断能区分；只处理顶层会话 |
+| DSH 等待人工 | `approval/request`、`user-questions/request` 是 waterfall 事件，监听器必须委托 `next()` 并原样返回 outcome | 只能旁路观察，绝不能认领或修改批准/回答 |
+| Codex 扩展 | `codex-cli 0.179.0-alpha.5.1`，`hooks` 特性为 stable 且开启；桌面版 26.1215.41732 与 CLI 共用用户级 Codex 配置 | Codex 侧用 `~/.codex/hooks.json` 的 command hooks |
+| Codex hook 限制 | 有 `PermissionRequest`、`UserPromptSubmit`、`Stop`、`Interrupt` 等；**没有**「审批已被用户回答」事件，`Stop` 没有成功/失败字段 | 等用户处理的提示在 DSH 可以精确清除，在 Codex 只能靠后续事件（`PostToolUse` / 下一轮 / `Stop` / `Interrupt`）清除；文案不说「成功」 |
+| Codex 已有配置 | `~/.codex/config.toml` 里的 `notify` 已被 Codex Computer Use 占用；`~/.codex/hooks.json` 目前不存在 | 不动 `notify`，只新增 hooks 配置；安装时如果已有 hooks 要合并，不能覆盖 |
+| Codex hook 信任 | 用户级 hooks 修改后必须在 `/hooks` 或 Codex 桌面「设置 → Hooks」中审核信任；信任绑定定义，改动后要重审 | 安装说明必须包含「信任 hooks」这一步，否则 hook 不会运行 |
+
+还有一个待验证点：DSH 的 `approval/request` 是 waterfall 调用，即使策略自动允许/拒绝，也可能先经过该事件。方案用 500 ms 的 grace（见 5.1）过滤掉「立即自动解决」的请求；真实使用中需要拿实际会话确认不会把自动审批误报成「等你处理」。如果 grace 不可靠，再去找 DSH 真正的用户应答入口，不凭猜测下结论。
+
+## 3. 总体架构
+
+![架构图](architecture.svg)
+
+### 3.1 组件
+
+| 组件 | 语言 | 运行位置 | 职责 |
+| --- | --- | --- | --- |
+| `petd` | Python | 独立常驻进程，由 LaunchAgent 管理 | 接收事件、维护会话状态、决定显示内容、渲染 480×320 图像、独占 USB 屏 |
+| DSH Host 插件（`dsh-plugin/`） | JS/TS（运行在 DSH Host 内） | DSH 进程 | 监听 DSH 事件，翻译成统一事件，发到 Unix socket；只做观察 |
+| Codex hook 适配（`codex-hooks/`） | Python，仅标准库足够 | 每个 hook 一个短命进程 | 读 stdin 的 hook JSON，翻译成统一事件，发到 Unix socket，exit 0 |
+| LaunchAgent | plist | 用户登录会话 | 拉起并守护 `petd`；日志写到 `~/Library/Logs/turing-desk-pet/` |
+
+计划目录：
+
+```text
+turing-desk-pet/
+├── pet/                  # petd：协议、状态模型、展示策略、渲染、USB 驱动
+├── dsh-plugin/           # DSH Host 插件包（独立 package）
+├── codex-hooks/          # Codex hook 适配入口
+├── assets/               # 桌宠场景素材、字体选择
+├── docs/                 # 本方案与 SVG 图
+├── tests/                # 状态机/渲染单测与事件 fixtures
+├── pyproject.toml
+└── README.md
+```
+
+### 3.2 为什么是一个独立的 daemon
+
+- USB 屏只能有一个写者：DSH 和 Codex 是不同进程，状态必须汇总到同一处才不会抢屏。
+- 写一帧要 2–3 秒。不能在 DSH 插件或 Codex hook 里直接写屏，否则会拖住宿主的 UI/回合。
+- 优先级、合并、TTL、去重属于同一套展示策略，只放在 `petd`；适配器只做「宿主事件 → 统一事件」的翻译。
+
+### 3.3 数据流
+
+1. DSH Host 发生事件 → 插件翻译成统一事件 → 写到 Unix socket。
+2. Codex 触发 hook → 短命适配进程翻译成统一事件 → 写到同一个 Unix socket → exit 0。
+3. `petd` 从 socket 读取事件，校验后交给状态模型。
+4. 状态模型生成「每会话状态」和「待展示提醒队列」。
+5. 展示策略选出当前画面；只有画面变化时才渲染并写屏。
+6. `petd` 唯一地驱动 USB 屏。
+
+所有进程都是当前用户权限，运行在本机。
+
+## 4. 事件协议
+
+### 4.1 传输
+
+- 地址：`~/Library/Application Support/turing-desk-pet/petd.sock`（目录 0700，socket 0600）。
+- 形式：`AF_UNIX` + `SOCK_STREAM`，UTF-8 JSON Lines：一行一个事件，`\n` 结尾。
+- 每条消息单独建立连接：连接 → 写一行 → 关闭。daemon 不回复；适配器不等待。
+- 单行最大 16 KiB；超长、非 JSON、缺字段、未知 `event` 一律安静忽略（调试日志里记一条）。
+- 适配器连接超时不超过 100 ms；连不上或写失败就丢掉这一条，缓存/重试不做，绝不拖住宿主。
+- 只有本机进程能连：不监听 TCP，不提供 HTTP 接口。
+
+### 4.2 信封
+
+```json
+{
+  "v": 1,
+  "source": "dsh",
+  "event": "input.waiting",
+  "session_id": "abc123",
+  "turn_id": "12",
+  "request_id": "call_xyz",
+  "at": 1766230000123,
+  "cwd": "/Users/wastecat/code/py/foo",
+  "title": "修复登录失败",
+  "summary": "需要你批准运行 shell 命令",
+  "detail": { "request_kind": "approval", "tool": "shell" }
+}
+```
+
+| 字段 | 必须 | 说明 |
+| --- | --- | --- |
+| `v` | 是 | 协议版本，当前 `1`。daemon 安静忽略不认识的版本 |
+| `source` | 是 | `dsh` 或 `codex`；daemon 用 `(source, session_id)` 作为会话键 |
+| `event` | 是 | 见 4.3 |
+| `session_id` | 是 | 宿主的会话 id（字符串） |
+| `turn_id` | turn 级事件必须 | 字符串；DSH 数字 turn 转成字符串，Codex 用 hook 输入里的 `turn_id` |
+| `request_id` | `input.*` 必须 | 同一会话内唯一；DSH 用 `callId` 或适配器生成的 id，Codex 由 `turn_id + hook_event_name` 派生 |
+| `at` | 是 | 适配器发事件时的 epoch 毫秒；只用于日志/展示。状态顺序以 daemon 接收顺序为准 |
+| `cwd` | 否 | 会话工作目录，用于标题兜底 |
+| `title` | 否 | 人类可读的会话标题。DSH 取 `sessionTitle.get(session)?.title`；没有就取 `cwd` 的最后一级目录名；再没有就用 session id 前缀 |
+| `summary` | 否 | 一句短文案，适配器已压掉换行并截断到约 80 个字符。屏幕还有自己的截断 |
+| `detail` | 否 | 小型对象；source 相关的字段：`request_kind`（`approval` / `question` / `plan_review`）、`tool`、`result`（`completed` / `ended` / `blocked` / `max_tokens`）、`error_code`。daemon 忽略不认识的键 |
+
+### 4.3 事件类型
+
+| `event` | 什么时候发 | 必带 | daemon 语义 |
+| --- | --- | --- | --- |
+| `turn.started` | 新一轮开始（DSH `turn/start`；Codex `UserPromptSubmit`） | `turn_id` | 建/更新会话；进入 working；清掉该会话旧的 pending 和旧 turn 已完成提醒 |
+| `turn.progress` | 还在这一轮里，之前的等待已经被处理（Codex `PostToolUse`） | `turn_id` | 清掉该会话的 pending，保持 working；不产生提醒 |
+| `input.waiting` | 需要用户批准 / 回答 | `request_id`，`detail.request_kind` | 给会话加一条 pending；不改变 working 状态；展示优先级最高 |
+| `input.resolved` | 该请求已经回答/取消/超时（DSH 的 waterfall 结束） | `request_id` | 删除对应 pending；仍在 working 就回到工作中 |
+| `turn.finished` | 本轮正常结束或非错误终止 | `turn_id`；`detail.result` | 删除 pending、结束 working；产生一次完成提醒（结果含义见下） |
+| `turn.failed` | 本轮以错误结束 | `turn_id`；`detail.error_code` 可选 | 删除 pending、结束 working；产生一次失败提醒 |
+| `turn.interrupted` | 用户/宿主中断本轮 | `turn_id` | 删除 pending、结束 working；不产生提醒 |
+| `session.ended` | 会话关闭（Codex `SessionEnd`；DSH `agent/disposed` 且是跟踪过的顶层会话） | — | 删除会话记录和它的 pending；**已产生的完成/失败提醒保留**（否则 Codex 的 `Stop` 后紧接 `SessionEnd` 会把完成提示吞掉） |
+
+`detail.result` 的取值：
+
+- `completed`：DSH `turn/end` 的 `completed`，明确完成。
+- `ended`：Codex `Stop`，只知道这一轮停了，不知道成功还是失败。界面文案用「已结束」，不用「已完成」。
+- `blocked`：DSH `blocked`；`max_tokens`：DSH 达到长度上限。两者都算 round finished，展示中性提示。
+
+### 4.4 去重、乱序和过期
+
+- 同一会话、同一 `turn_id` 的 `turn.finished` / `turn.failed` / `turn.interrupted` 只认第一次，避免重复提醒。
+- 会话有 `current_turn`。收到 `turn.started` 时换成新 turn；带 `turn_id` 的旧 turn 完成/失败/进度事件在 turn 不匹配时忽略。这样即使 Codex 的异步 hooks 偶尔乱序，上一轮的 `Stop` 也不会把新一轮标成结束。
+- 同一 `request_id` 的 `input.waiting` 重发只是覆盖同一条 pending；`input.resolved` 只能删除匹配的 pending。
+- Codex 的 `input.resolved` 没有来源事件：靠同一会话的下一个 `turn.progress` / `turn.started` / `turn.finished` / `turn.failed` / `turn.interrupted` / `session.ended` 清 pending（见 5.2）。
+- `petd` 只在内存里保存状态；重启后从空闲画面开始，不补发停机期间错过的事件。这是第一版有意接受的限制。
+- 未识别的 `detail` 键、未知参数忽略；不因为某个字段缺失而崩溃。
+
+## 5. 宿主接入
+
+### 5.1 DSH Host 插件
+
+插件是一个只运行在 Host 端的 DSH bundle 包（没有前端 UI），装进当前 profile；安装通过 DSH 的插件安装入口完成，不修改 DSH 安装目录，不手改 profile 文件。
+
+#### 监听与翻译
+
+| DSH 来源 | 条件 | 发什么 |
+| --- | --- | --- |
+| `session/event` 的 `turn/start` | 顶层会话 | `turn.started`，`turn_id = String(data.turn)` |
+| `session/event` 的 `turn/end` | 顶层会话 | `reason.kind == completed` → `turn.finished` (`completed`)；`blocked` / `max-tokens` → `turn.finished` 对应 result；`error` → `turn.failed`（`error_code = reason.error.code`，`summary` 可用 `reason.error.message` 截断）；`aborted` / `interrupted` → `turn.interrupted`；`forked` 忽略 |
+| `approval/request` | waterfall | 等 500 ms 还没解决 → `input.waiting`（`request_kind=approval`，`summary` 用工具名/displayReason）；解决后 → `input.resolved` |
+| `user-questions/request` | waterfall | 同上（`request_kind` 取 `intent`，没有就是 `question`；`summary` 取首个问题的 `question`）；解决后 → `input.resolved` |
+| `agent/disposed` | 是已跟踪的顶层会话 | `session.ended` |
+
+`agent/status`（idle/running）和 `agent/error` 不作为完成/失败依据：`turn/end` 已经是最终事实。否则一个错误会先被 `agent/error` 弹一次、又被 `turn/end` 弹一次。
+
+#### 只跟顶层会话
+
+插件忽略带 `header.parentSession` 的会话，以及 `header.origin` 为 `subagent` / `side` 的会话，避免子代理每次结束都弹一张卡。顶层会话才会进入后续的翻译和发送。
+
+#### 标题与元数据
+
+- 插件在收到某个会话的 `session/event` 时缓存 `session_id / title / cwd`。
+- 标题优先用 `sessionTitle.get(session)?.title`（可选服务，不存在就用目录名兜底）；DSH 的自动标题可能晚于第一轮开始，后续事件会带上新标题。
+- 标题只在内存缓存，不落盘。
+- `approval/request` 的 payload 只有 `agent.id` 和 `toolName` / `reason` / `displayReason` / `callId`，没有 turn；发 `input.waiting` 时 `turn_id` 可以省略，daemon 对它按会话处理。
+
+#### waterfall 的旁路写法
+
+两个 waterfall 监听器都只观察，不改变结果：
+
+```js
+function observe(requestId, waiting, next) {
+  let notified = false;
+  const pending = next();                       // 恰好调用一次
+  const timer = setTimeout(() => {
+    notified = true;
+    send("input.waiting", waiting);
+  }, 500);
+
+  pending.then(
+    value => {
+      clearTimeout(timer);
+      if (notified) send("input.resolved", { request_id: requestId });
+      return value;                             // 原样返回 outcome
+    },
+    error => {
+      clearTimeout(timer);
+      if (notified) send("input.resolved", { request_id: requestId });
+      throw error;                              // 原样抛出
+    },
+  );
+  return pending;
+}
+```
+
+- 500 ms grace 的目的：DSH 的 policy / 自动化 answerer 可能在毫秒级解决请求。只对「超过 500 ms 还没被回答」的请求发 `input.waiting`；期间就返回的，只会清理状态，屏幕不闪。
+- `next()` 同步抛错也直接抛出，不影响宿主。
+- 发送用非阻塞的 `node:net` socket，连接超时 ≤ 100 ms；失败静默丢弃，不能 `await` 在事件回调里，也不能让异常冒泡到 DSH。
+- 插件卸载时清掉挂起的 timer 和 socket，用 `ctx.effect` 管理；加载时创建的连接不要阻止进程退出。
+- 请求 id：优先用 `callId` / `wait.callId`；没有就用插件内单调计数器生成 `dsh:<session>:approval:<n>`，并保证同一会话内唯一。
+
+#### 安装与验证
+
+- 作为本仓库里的 DSH bundle 包，通过 DSH 插件安装入口装进当前 `web` profile；用户批准后按 DSH 提示重载。插件只依赖 Node 内置模块（`node:net` 等），不在 DSH profile 里装 npm 依赖。
+- 安装后必须用真实会话验收：`turn/start` → `turn/end` 一个简单回合；再触发一次人工审批（如需要确认的 shell 命令）和一个 `ask_user_question`，确认等待提示出现并在回答后消失。特别确认自动允许/拒绝的策略不会让屏幕亮出「等你处理」。
+
+### 5.2 Codex 用户级 hooks
+
+通过 `~/.codex/hooks.json` 注册用户级 command hooks，覆盖这台 Mac 上的 Codex CLI 和 Codex 桌面版（它们共用 `~/.codex`）。不修改 `config.toml` 的 `notify`。
+
+#### 注册的事件
+
+| Codex hook | 发什么 | 说明 |
+| --- | --- | --- |
+| `UserPromptSubmit` | `turn.started` | 带 `turn_id`、`session_id`、`cwd` |
+| `PermissionRequest` | `input.waiting` | `request_kind=approval`，`summary="需要你批准：" + tool_name`；`request_id` 用 `codex:<session>:<turn>:permission`。**不输出 decision，不写 stdout** |
+| `PostToolUse` | `turn.progress` | 清掉该会话的 pending，回到 working |
+| `Stop` | `turn.finished`，`detail.result="ended"` | 不宣称成功；`summary` 用通用的「本轮结束」，不把 `last_assistant_message` 当正文传 |
+| `Interrupt` | `turn.interrupted` | 用户中断 |
+| `SessionEnd` | `session.ended` | 清会话状态；不删除已产生的提醒 |
+
+不注册 `SubagentStart` / `SubagentStop`，也不注册所有 tool 的 `PreToolUse`，减少对 Codex 的 hook 开销。`SessionStart` 第一版也不依赖：`UserPromptSubmit` 带 `cwd` 和 `session_id`，第一个事件会自动建会话。
+
+#### 配置形式（实现时生成，不手改）
+
+每一项都配置为 `async: true`，让 Codex 不等待我们的适配脚本；command 使用本仓库 venv 解释器和适配入口的绝对路径。示意：
+
+```jsonc
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [
+        { "type": "command",
+          "command": "/Users/wastecat/code/py/turing-desk-pet/.venv/bin/python /Users/wastecat/code/py/turing-desk-pet/codex-hooks/hook.py",
+          "async": true }
+      ] }
+    ]
+  }
+}
+```
+
+实际文件结构以 Codex hooks 文档/安装时的 `codex` 版本为准；上面的形状用于说明「只新增事件、保留已有 hooks」。
+
+- 安装时如果 `~/.codex/hooks.json` 已存在，合并 hooks；绝不整体覆盖。
+- 修改后由用户去 Codex 的「设置 → Hooks」（或 CLI `/hooks`）审核信任。信任绑定定义；以后改命令/脚本路径需要重新信任。
+- hook 进程只读 stdin JSON，转发后 `sys.exit(0)`，stdout 必须为空。所有异常在一个最外层 try/except 里吞掉。不允许 `print`、不要调用 Codex `notify`。
+- 任何发送都使用不超过 100 ms 的连接超时；daemon 不在也不报错、不写日志到 stdout/stderr，避免 Codex 把 hook 失败显示给用户。
+
+#### 限制与补偿
+
+- **没有 approval-resolved 事件**：用户批准后到工具结束（`PostToolUse`）之间没有 hook；提示会多留一会儿，直到 `PostToolUse` / 下一轮 `UserPromptSubmit` / `Stop` / `Interrupt` / `SessionEnd` 到达。用户拒绝后同理，后续事件会清掉。这是 Codex hooks 的接口限制，第一版接受。
+- 因此 Codex 的等待提示不保证在「点击批准」瞬间消失；但不会漏掉「需要人工处理」。
+- `Stop` 没有成功/失败字段，统一显示「已结束」。
+- `PermissionRequest` 的 hook 输入不传 `tool_input` 正文，只传 `tool_name`；`summary` 不用 `last_assistant_message`，减少敏感内容进入显示层。
+- 异步 hook 不保证严格投递顺序；daemon 用 `turn_id` 做新旧轮防护（4.4）。真实使用中如果发现同一轮的 `PostToolUse` 早于 `PermissionRequest` 到达这类竞态影响显示，再在协议里加适配器的单调序号，不提前加。
+
+## 6. `petd` 状态模型与屏幕策略
+
+### 6.1 会话状态
+
+`petd` 为每个 `(source, session_id)` 保存：
+
+- `source`、`session_id`、`title`、`cwd_short`（仅用于显示）；
+- `turn_id`：当前轮；
+- `working`：这一轮是否还在进行；
+- `pending`：`Map<request_id, { kind, summary, since }>`；
+- 最近一次 terminal 结果（如果还没被提醒队列接管）。
+
+另外有一个**提醒队列**，元素是已经确定要显示的「已完成 / 失败」提醒（带 source、title、summary、result、创建时间、已展示时长）。提醒一旦创建就独立于会话记录存在，所以 `session.ended` 不会吞掉完成提示。
+
+### 6.2 状态变化
+
+| 收到 | 对会话的改变 |
+| --- | --- |
+| `turn.started` | `turn_id` 换成新值；`working=true`；清空 `pending`；丢弃该会话旧的 terminal 提醒（上一轮）；创建 `working` 状态 |
+| `turn.progress` | 清空 `pending`；保持 `working=true`（如果收到的是当前 turn） |
+| `input.waiting` | 在 `pending` 里加/替换该 `request_id`；`working` 不变；不产生独立提醒（pending 本身会被展示策略选中） |
+| `input.resolved` | 删除匹配的 `pending` |
+| `turn.finished` / `turn.failed` | 删掉该会话的 `pending`；`working=false`；创建种类为 done / failed 的提醒；记录 terminal 结果 |
+| `turn.interrupted` | 删掉 pending；`working=false`；不创建提醒 |
+| `session.ended` | 删除会话记录与 pending；不删除已创建的提醒 |
+
+未知或迟到的事件：按 4.4 丢弃；不影响其它会话。每个状态的 `working=false` 或 pending 的会话都应该在 `session.ended` 后消失，只剩独立的提醒在队列里。
+
+### 6.3 展示优先级
+
+从高到低：
+
+1. **等你处理**：只要任何一个会话的 `pending` 非空。显示最早的一条（按 since），带来源、标题、`summary`；如果同一会话或其它会话还有别的 pending，在角落显示「还有 N 个」。**不自动过期**。
+2. **失败提醒**：提醒队列里 kind=failed 的项。
+3. **完成提醒**：提醒队列里 kind=done 的项。
+4. **工作中**：没有等待/提醒时，如果至少一个会话 `working=true`，显示工作画面：一个会话时显示它的标题；多个时显示「N 个任务进行中」。
+5. **空闲**：以上都没有。
+
+同一优先级内按创建时间 FIFO；新的等待请求不会把正在展示的完成卡片「闪断」成旧卡后再回来——等待直接抢占，完成卡片保留在队列。
+
+### 6.4 提醒的停留与过期
+
+- 等待（pending）：一直显示到对应 `input.resolved`、session 结束、新的一轮开始或该会话的 terminal 事件。没有超时自动消失。
+- 完成提醒：在屏幕上累计展示约 20 秒后出队（只在被展示时计时；被更高优先级的等待挤下去的时间不计）。
+- 失败提醒：累计展示约 30 秒后出队。
+- 排队超过 10 分钟还没轮到的提醒丢弃，避免很久以前的结果突然弹出来。
+- 同一会话同一轮只生成一个提醒；重复的 terminal 事件不会再生成第二个。
+- 数值先集中放在 `pet` 的一个常量/配置对象里，不做配置界面。用下来不合适只改这一处。
+
+### 6.5 什么时候渲染
+
+- `petd` 进程只有一个写屏者。它把 USB 初始化/写帧放在主循环的「需要时」路径上：先把 socket 里已有的事件全部读完、合并成最新状态，再计算当前画面；画面（scene + 文案）变化时才生成图像并发送整帧。
+- 写屏期间新到的事件留在 Unix socket 的内核缓冲里，写完下一轮一起处理；不会出现两个帧交错写屏。事件量很小（每个 turn 几次到几十次），不需要持久队列。
+- 画面没变不重发。没有连续动画：v1 的宠物状态都是静态场景图，不按 token 更新，也不做需要高频刷新的眨眼/行走动画（整屏写一次要 2–3 秒）。以后要做局部动画，需要先支持局部刷新并重新评估带宽，不在 v1 范围。
+- 启动：打开屏幕并初始化后，先发当前画面（无会话时是空闲场景）；屏幕没插或打开失败时 daemon 不退出，按固定间隔重试，期间状态照常更新，屏幕恢复后发送最新画面。
+
+## 7. 屏幕驱动与渲染
+
+### 7.1 USB 驱动
+
+沿用本机 `simple-turing-3.5/main.py` 已验证过的最小驱动，不在本仓库里 `import` 那个项目（它保持独立）：
+
+- 依赖：`pyusb` + `libusb`（`brew install libusb`）、`Pillow`、`numpy`。
+- 设备：`usb.core.find(idVendor=0x1A86, idProduct=0x5722)`；`claim_interface(1)`；macOS 上不做需要 root 的 `detach_kernel_driver`。
+- 初始化：`HELLO`（6 字节，读 6 字节响应，超时 200 ms；官方屏通常不响应）→ `ScreenOn` → `SetBrightness(50)` → 等 0.1 s → 11 字节方向包（`buf[5]=CMD_SET_ORIENTATION`，`buf[6]=103`，宽高 480×320）→ 等 0.1 s。
+- 显示整帧：6 字节 `CMD_DISPLAY_BITMAP` 命令包（x=0,y=0,ex=479,ey=319，单独一次 USB transfer）→ 等 10 ms → RGB565 小端像素数据按 4096 字节分块写（每块一次 transfer）。480 像素宽使每行是 64 字节 USB 包的整数倍，不会出现跨包半像素。
+- 不调用 `Clear`、不发 `Reset`。这两个在 480×320 横屏的调试中会造成清屏/方向重置/把命令误当像素数据的问题（详细来由见 simple-turing-3.5 的实验记录）。
+- 每个命令单独一次 `write`；`write` 超时先设 10 秒。错误处理：`USBError` / 设备消失时释放接口、关闭设备，回到「屏幕不可用」状态并间隔重试，不崩溃。
+- 屏幕仅由 `petd` 打开；开发时手动跑 `simple-turing-3.5/main.py` 要在 `petd` 停止时进行。
+- 旧的自用 LaunchAgent `com.turing.screen.off` 与本项目无关，不复用也不修改。
+
+`pet` 内部把屏幕封装成一个很小的驱动对象（连接/初始化/显示一张 PIL 图像/释放）；无硬件测试使用假驱动输出 PNG。
+
+### 7.2 渲染与界面
+
+![界面草图](ui-layout.svg)
+
+> 界面草图是布局示意，不是最终美术。
+
+- 画布固定 480×320；渲染在 Python 里用 Pillow 合成：背景、宠物图层、文字气泡、来源/状态标记、等待计数。文字使用 macOS 自带的中文字体（如 PingFang SC / Hiragino Sans GB；实现时选一个存在且覆盖中文的，带 fallback）。不打包来源不明的字体。
+- 场景与展示策略一一对应：
+  - **空闲**：睡着的宠物，无任务。
+  - **工作中**：宠物在工作；一个会话时显示会话标题，多个会话显示「N 个任务进行中」。
+  - **等你处理**：琥珀色强调；来源 badge（DSH / Codex）、会话标题、短说明（例如「需要你批准：shell」「需要你回答」）；有更多等待时角落「还有 N 个」。
+  - **完成**：绿色勾；来源、会话标题、「已完成」（DSH completed）或「已结束」（Codex / 中性 result）。
+  - **失败**：红色「出错了」；来源、标题、简短 error code/摘要（不超过一行，超出省略）。
+- 文本截断：标题最多约 18 个全角字符、摘要最多约 22 个，超出用省略号；去掉换行；不因为标题过长改变布局。渲染结果纯文本绘制，不解析 HTML/Markdown。
+- 配色与角色造型先做成可替换的静态素材（`assets/`）。宠物形象可以后定；技术方案只要求五个场景和布局。不要用动画或视频来增加刷新负担。
+- 场景对象（纯数据）→ 渲染器 → 480×320 PIL Image → RGB565 小端 → 屏幕。纯数据场景可被测试直接断言；渲染器可在无硬件时把图存成 PNG 做快照测试。
+
+## 8. 进程、安装与运行
+
+第一版只有以下安装内容；以后写成安装脚本/子命令也行，但不要变成图形界面或大配置系统。
+
+### 8.1 Python 环境与常驻进程
+
+- Python 3.12+（本机当前 3.14.6），项目内 `.venv`；`pip install pyusb Pillow numpy`。libusb 用 Homebrew 安装。
+- `petd` 模块入口：`.venv/bin/python -m pet.daemon`。
+- LaunchAgent：`~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`，`Label=com.turing-desk-pet.daemon`，`ProgramArguments` 指向上面的解释器和模块，`RunAtLoad=true`、`KeepAlive=true`；工作目录为仓库路径；stdout/stderr 写 `~/Library/Logs/turing-desk-pet/`。
+- 不要用 `KeepAlive` 配合会立刻退出的旧式脚本（旧的 `com.turing.screen.off` 循环熄屏就是这种模式），这里的 `petd` 是长期驻留进程。
+- 安装/升级后 `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`；停用用 `launchctl bootout gui/$UID/com.turing-desk-pet.daemon`。安装脚本请用户确认后再做。
+- 状态目录：`~/Library/Application Support/turing-desk-pet/`（0700，放 socket）；不需要数据库，不持久化会话状态。
+
+### 8.2 DSH 插件安装
+
+- 通过 DSH 插件安装入口把 `dsh-plugin/` 作为本地 bundle 安装到当前 profile；安装结果检查 `nextStep`，需要重载就按提示重载。
+- 只做 Host 插件，注册事件监听并发送；不注册命令、不提供前端面板。
+- 卸载：从 DSH 插件管理移除该 bundle。
+
+### 8.3 Codex hooks 安装
+
+- 在 `~/.codex/hooks.json` 中合并本项目的六个事件（UserPromptSubmit、PermissionRequest、PostToolUse、Stop、Interrupt、SessionEnd），全部 async；命令用绝对路径。
+- 安装后用户需在 Codex 的 Hooks 设置或 `/hooks` 里审核信任。未信任时 Codex 不会运行它们；这是预期行为，不能绕过。
+- 保留已有的 hooks 和 config.toml 的 notify；只新增/更新本项目的条目。
+- 卸载：删除本项目对应的 hook 条目，删掉 hooks.json（如果为空）。
+
+### 8.4 首次启动顺序
+
+1. 屏幕接好，确认没有其它程序占用；安装依赖、运行 `petd`，应显示空闲桌宠。
+2. 安装 DSH 插件并重载，让 DSH 跑一个回合 + 一个人工审批/提问，观察屏幕。
+3. 安装 Codex hooks 并信任，让 Codex CLI 和桌面版各跑一个回合 + 一个需要审批的命令。
+4. 最后装 LaunchAgent，让 `petd` 随登录启动。
+
+## 9. 失败处理、安全与隐私
+
+### 9.1 对宿主的保证
+
+- DSH 插件：只读事件；waterfall 监听器恰好调用一次 `next()`、不修改 resolve/reject；所有发送错误吞掉；不在 DSH 主路径上 await socket。
+- Codex hook：`async: true`；stdout 为空，exit 0；所有错误吞掉；socket 连接超时 ≤ 100 ms；daemon 不在时静默丢弃。
+- `petd` 崩溃、屏幕拔掉、libusb 缺失都不会导致 DSH/Codex 失败。
+
+### 9.2 本地数据
+
+- 只通过当前用户可读的 Unix socket 收事件；不监听网络端口，不发起外连。
+- 只保存展示所需的元数据：来源、会话 id、标题（`sessionTitle` 生成的短标题）、cwd 末级目录名、工具名、短摘要、时间；不保存完整消息、prompt、工具输入参数、transcript。
+- daemon 日志只写状态转换和错误（session id 前缀、event 类型、error code 等），不写 `summary`/标题正文；日志在 `~/Library/Logs/turing-desk-pet/`，限制大小。
+- 屏幕内容本身可见；屏幕锁屏或别人看到屏幕的风险属于物理环境，方案不额外处理。
+
+### 9.3 输入校验
+
+- daemon 限制每行 ≤ 16 KiB，JSON 字段类型/长度检查，不认识的版本/事件忽略；异常不能终止进程。
+- 只把字符串当普通文字绘制，不评估/渲染任何宿主内容。
+- Codex hook 不把 `tool_input`、`last_assistant_message` 传给 daemon；DSH 插件只取显示用短字段并截断。
+
+## 10. 测试与验证计划
+
+| 层次 | 方法 | 通过标准 |
+| --- | --- | --- |
+| 状态机单测 | 纯函数 reducer + 注入 clock；用合成事件 | 优先级、去重、乱序 old-turn 忽略、TTL、排队、Codex pending 清理都有测试 |
+| 渲染快照 | 无硬件驱动保存 480×320 PNG | 五个场景（空闲/工作中/等你/完成/失败）和长标题截断符合布局；没有文字溢出 |
+| 协议测试 | 用本机假客户端往 socket 写 JSON Lines | 畸形/超长/未知事件被忽略；事件按预期驱动状态 |
+| 驱动冒烟 | 真机跑测试图 + 屏幕能显示 | 方向、颜色、分块正确；无花屏 |
+| DSH 集成 | 真实 DSH 会话：普通回合、失败、审批、提问 | 屏幕状态正确；审批/回答结果不被插件改变；等待在回答后清除；自动审批不弹等待（或确认 grace 需调整） |
+| Codex 集成 | CLI + 桌面版各跑一轮、一次需要审批的命令、用户中断 | hook 被触发且不阻塞回合；屏幕按 5.2 更新；Stop 后显示「已结束」；审批后提示在 PostToolUse/Stop 清除 |
+| 故障 | daemon 未启动时跑 DSH/Codex；拔掉屏幕；重启 `petd` | 宿主正常；daemon 无崩溃；屏幕重连后恢复最新画面；重启后从空闲开始 |
+| 安装 | 按 8 节步骤从干净环境安装、卸载 | DSH 插件、hooks、LaunchAgent 都可逆，已有配置不受影响 |
+
+真机验收必须包括 DSH 的自动审批和人工审批两种情况，以及 Codex 的等待提示清除时机；这是当前方案里仅有的两个依赖运行时验证的假设。
+
+## 11. 实施顺序
+
+只立方案阶段，以下按顺序逐阶段做，每阶段结束先报告并等确认再进入下一阶段：
+
+1. **`petd` + 屏幕**：协议/状态 reducer/展示策略/渲染器/驱动 + 假事件 CLI 与测试；真机显示五个静态场景。
+2. **DSH 插件**：监听、翻译、标题、waterfall 旁路；真实会话验收。
+3. **Codex hooks**：适配脚本、`hooks.json` 合并与信任说明；CLI/桌面验收。
+4. **常驻与安装**：LaunchAgent、安装/卸载文档；从干净环境走一遍安装流程。
+
+## 12. 还需用户确认的默认值
+
+我建议第一版先按下面的默认值做，不影响后面调整；如果不同意，开始实现前改：
+
+- 宠物形象/画风：先用简洁的卡通小宠物占位，五个状态各一张静态图；后续换素材不改代码。
+- 完成提醒展示 20 秒，失败提醒 30 秒；等待不会自动消失。
+- 只显示顶层会话，子代理不单独提醒；多个并行任务显示数量，不轮流翻页。
+- 只做这块 480×320 横屏；亮度假定 50%。
+
+## 13. 参考
+
+- Codex Hooks 文档：<https://learn.chatgpt.com/docs/hooks>
+- Codex hooks 输入/输出 schema：<https://raw.githubusercontent.com/openai/codex/main/codex-rs/hooks/src/schema.rs>
+- DSH 0.3.0-rc.2 运行中实例的 Host 事件契约（本机 2026-12-20 用 `cordis_inspect` 核对）
+- 屏幕驱动来源：本机 `turing-smart-screen-python/simple-turing-3.5/main.py`（基于上游 PR #1138 的 USB bulk 思路，<https://github.com/mathoudebine/turing-smart-screen-python/pull/1138>；原 issue：<https://github.com/mathoudebine/turing-smart-screen-python/issues/7#issuecomment-7003732361>）

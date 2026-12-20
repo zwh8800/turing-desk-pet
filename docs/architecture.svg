@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="700" viewBox="0 0 1280 700" role="img" aria-labelledby="archTitle archDesc">
+  <title id="archTitle">Turing 桌宠 · 技术架构</title>
+  <desc id="archDesc">DSH Host 插件与 Codex 用户级 hooks 把统一事件写入本机 Unix socket；petd 接收事件、维护状态、选择展示内容、渲染 480×320 图像并独占 USB 屏。</desc>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+      .mono { font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; }
+      .ink { fill: #1e293b; }
+      .muted { fill: #64748b; }
+      .white { fill: #ffffff; }
+      .title { font-size: 31px; font-weight: 700; }
+      .subtitle { font-size: 14px; }
+      .h { font-size: 18px; font-weight: 700; }
+      .body { font-size: 13px; }
+      .small { font-size: 12px; }
+      .tag { font-size: 10.5px; font-weight: 600; }
+      .bold { font-weight: 600; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+    </marker>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="#d7d3c6"/>
+    </pattern>
+    <linearGradient id="screenBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#dbeafe"/>
+      <stop offset="1" stop-color="#fef3c7"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 背景 -->
+  <rect width="1280" height="700" fill="#f6f4ed"/>
+  <rect width="1280" height="700" fill="url(#dots)" opacity="0.35"/>
+
+  <!-- 标题 -->
+  <text x="40" y="50" class="sans ink title">Turing 桌宠 · 技术架构</text>
+  <text x="40" y="76" class="sans muted subtitle">macOS · DSH + Codex · Turing 3.5″ 480×320 · 只观察，不改变宿主行为</text>
+
+  <!-- ========== 宿主：DSH ========== -->
+  <rect x="40" y="112" width="300" height="178" rx="16" fill="#ffffff" stroke="#cbd5e1" filter="url(#shadow)"/>
+  <rect x="40" y="112" width="6" height="178" rx="3" fill="#0f766e"/>
+  <text x="66" y="146" class="sans ink h">DSH 宿主进程</text>
+  <rect x="264" y="130" width="58" height="22" rx="11" fill="#e6f4f1"/>
+  <text x="293" y="145" text-anchor="middle" class="sans tag" fill="#0f766e">web profile</text>
+  <rect x="58" y="162" width="264" height="112" rx="10" fill="#f1f8f6" stroke="#b7e0d8"/>
+  <text x="70" y="182" class="mono bold" font-size="13" fill="#0f766e">dsh-plugin/</text>
+  <text x="170" y="182" class="sans muted small">Host 插件</text>
+  <text x="70" y="204" class="sans ink small">• session/event：turn/start · turn/end</text>
+  <text x="70" y="224" class="sans ink small">• approval / user-questions 旁路</text>
+  <text x="70" y="244" class="sans ink small">• 只读，不改审批结果</text>
+  <text x="70" y="264" class="sans ink small">• 顶层会话 · 500 ms grace</text>
+
+  <!-- ========== 宿主：Codex ========== -->
+  <rect x="40" y="322" width="300" height="188" rx="16" fill="#ffffff" stroke="#cbd5e1" filter="url(#shadow)"/>
+  <rect x="40" y="322" width="6" height="188" rx="3" fill="#2563eb"/>
+  <text x="66" y="356" class="sans ink h">Codex 桌面版 / CLI</text>
+  <rect x="252" y="340" width="70" height="22" rx="11" fill="#e8efff"/>
+  <text x="287" y="355" text-anchor="middle" class="sans tag" fill="#2563eb">用户级 hooks</text>
+  <rect x="58" y="372" width="264" height="122" rx="10" fill="#f3f7ff" stroke="#c7d8fb"/>
+  <text x="70" y="392" class="mono bold" font-size="13" fill="#2563eb">codex-hooks/</text>
+  <text x="178" y="392" class="sans muted small">短命适配进程</text>
+  <text x="70" y="414" class="sans ink small">• UserPromptSubmit</text>
+  <text x="70" y="434" class="sans ink small">• PermissionRequest · PostToolUse</text>
+  <text x="70" y="454" class="sans ink small">• Stop · Interrupt · SessionEnd · async</text>
+  <text x="70" y="474" class="sans ink small">• 空 stdout · exit 0 · 需在 Hooks 中信任</text>
+
+  <!-- 左侧脚注 -->
+  <text x="54" y="548" class="sans muted small">进程边界：每次只写一条 JSON，立即返回；socket 失败则丢弃。</text>
+  <text x="54" y="566" class="sans muted small">绝不阻塞 DSH 的 waterfall 或 Codex 回合。</text>
+
+  <!-- ========== 箭头：host → socket ========== -->
+  <path d="M340,228 C368,228 378,272 410,272" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M340,418 C368,418 378,330 410,330" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="352" y="216" class="sans muted small">统一事件 v1</text>
+  <text x="352" y="432" class="sans muted small">统一事件 v1</text>
+
+  <!-- ========== Unix socket ========== -->
+  <rect x="410" y="228" width="232" height="150" rx="16" fill="#fff7e6" stroke="#e9bf62" filter="url(#shadow)"/>
+  <circle cx="432" cy="252" r="5" fill="#d97706"/>
+  <text x="526" y="258" text-anchor="middle" class="sans ink h">Unix socket</text>
+  <text x="526" y="286" text-anchor="middle" class="mono ink" font-size="12">~/Library/Application Support/</text>
+  <text x="526" y="302" text-anchor="middle" class="mono ink" font-size="12">turing-desk-pet/petd.sock</text>
+  <text x="526" y="328" text-anchor="middle" class="sans ink small">JSON Lines · 单行 ≤ 16 KiB</text>
+  <text x="526" y="348" text-anchor="middle" class="sans muted small">目录 0700 · socket 0600 · 不监听网络</text>
+  <text x="526" y="368" text-anchor="middle" class="sans muted small">只在本机进程之间传递</text>
+
+  <!-- 箭头：socket → petd -->
+  <path d="M642,302 L692,302" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="667" y="291" text-anchor="middle" class="sans muted small">读取</text>
+
+  <!-- ========== petd ========== -->
+  <rect x="700" y="110" width="330" height="470" rx="18" fill="#ffffff" stroke="#cbd5e1" filter="url(#shadow)"/>
+  <text x="722" y="144" class="sans ink" font-size="23" font-weight="700">petd</text>
+  <text x="782" y="144" class="sans muted" font-size="13">Python 常驻进程</text>
+  <rect x="892" y="126" width="118" height="22" rx="11" fill="#eef2f7"/>
+  <text x="951" y="141" text-anchor="middle" class="sans tag" fill="#475569">LaunchAgent 守护</text>
+  <text x="722" y="165" class="sans muted small">唯一的屏幕写者；同一时刻只有一个 daemon 在跑</text>
+
+  <!-- 状态模型 -->
+  <rect x="720" y="180" width="290" height="64" rx="12" fill="#eef5ff" stroke="#bfdbfe"/>
+  <text x="734" y="205" class="sans ink bold" font-size="15">事件接收 &amp; 状态模型</text>
+  <text x="734" y="226" class="sans" font-size="12.5" fill="#475569">会话状态 · pending · 提醒队列 · 去重</text>
+
+  <!-- 展示策略 -->
+  <path d="M865,244 L865,262" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="720" y="264" width="290" height="64" rx="12" fill="#fef7dd" stroke="#f3d27a"/>
+  <text x="734" y="289" class="sans ink bold" font-size="15">展示策略</text>
+  <text x="734" y="310" class="sans" font-size="12.5" fill="#475569">等待 &gt; 失败 &gt; 完成 &gt; 工作中 &gt; 空闲</text>
+
+  <!-- 渲染 -->
+  <path d="M865,328 L865,346" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="720" y="348" width="290" height="64" rx="12" fill="#effaf2" stroke="#b7e4c7"/>
+  <text x="734" y="373" class="sans ink bold" font-size="15">渲染（仅画面变化时）</text>
+  <text x="734" y="394" class="sans" font-size="12.5" fill="#475569">场景数据 → 480×320 Pillow 图像</text>
+
+  <!-- USB 驱动 -->
+  <path d="M865,412 L865,430" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="720" y="432" width="290" height="64" rx="12" fill="#fdf1f7" stroke="#f3c1d8"/>
+  <text x="734" y="457" class="sans ink bold" font-size="15">USB 驱动 · 唯一写者</text>
+  <text x="734" y="478" class="sans" font-size="12.5" fill="#475569">HELLO → ScreenOn → 方向 103 → RGB565</text>
+
+  <text x="722" y="526" class="sans muted small">先读完所有待处理事件，再决定是否写屏；</text>
+  <text x="722" y="544" class="sans muted small">写屏期间新事件留在 socket，下一轮一起处理。</text>
+  <text x="722" y="564" class="sans muted small">只有画面变化才发一整帧。</text>
+
+  <!-- 箭头：petd → 屏幕 -->
+  <path d="M1030,464 L1054,464 L1054,335 L1072,335" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="1046" y="378" text-anchor="end" class="sans muted small">整帧 RGB565</text>
+  <text x="1046" y="396" text-anchor="end" class="sans muted small">约 2–3 秒</text>
+
+  <!-- ========== 屏幕 ========== -->
+  <rect x="1076" y="272" width="176" height="126" rx="12" fill="#1e293b" filter="url(#shadow)"/>
+  <rect x="1084" y="280" width="160" height="107" rx="5" fill="url(#screenBg)"/>
+  <!-- 迷你桌宠 -->
+  <ellipse cx="1126" cy="356" rx="26" ry="4" fill="#94a3b8" opacity="0.35"/>
+  <path d="M1108,318 L1118,300 L1128,314 Z" fill="#fb923c"/>
+  <path d="M1132,314 L1142,300 L1150,320 Z" fill="#fb923c"/>
+  <circle cx="1128" cy="334" r="21" fill="#fdba74"/>
+  <circle cx="1120" cy="332" r="2.4" fill="#1e293b"/>
+  <circle cx="1136" cy="332" r="2.4" fill="#1e293b"/>
+  <path d="M1123,342 Q1128,346 1133,342" fill="none" stroke="#9a3412" stroke-width="1.6" stroke-linecap="round"/>
+  <!-- 气泡 -->
+  <rect x="1150" y="300" width="84" height="32" rx="9" fill="#ffffff" opacity="0.95"/>
+  <text x="1192" y="320" text-anchor="middle" class="sans" font-size="11" fill="#1e293b">等你处理</text>
+  <circle cx="1150" cy="346" r="4" fill="#f59e0b"/>
+  <text x="1164" y="425" text-anchor="middle" class="sans ink bold" font-size="14">Turing 3.5″</text>
+  <text x="1164" y="443" text-anchor="middle" class="sans muted small">480×320 · 反向横屏</text>
+  <text x="1164" y="466" text-anchor="middle" class="sans muted small">不按 token 刷新</text>
+  <text x="1164" y="483" text-anchor="middle" class="sans muted small">不做高帧率动画</text>
+
+  <!-- 底部规则线与注脚 -->
+  <line x1="40" y1="618" x2="1240" y2="618" stroke="#d6d2c6" stroke-width="1"/>
+  <text x="40" y="646" class="sans ink small">红线：不改宿主行为 · 不认领审批 · 不写宿主 stdout · 不联网</text>
+  <text x="1240" y="646" text-anchor="end" class="sans muted small">协议 v1 · 草案 · 2026-12-20</text>
+  <text x="40" y="670" class="sans muted small">DSH / Codex 是事件来源；桌宠只负责“看见、汇总、显示”。</text>
+</svg>

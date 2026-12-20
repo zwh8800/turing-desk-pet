@@ -1,0 +1,52 @@
+# AGENTS.md
+
+## 项目是什么
+
+- macOS 上的 AI 桌宠：把 DSH / Codex 的任务状态显示到一块 480×320 的 Turing 3.5" USB 屏上。
+- 事件通过各宿主自己的扩展点接入：DSH Host 插件 + Codex 用户级 hooks。
+- 这是独立仓库。只参考 `turing-smart-screen-python/simple-turing-3.5/main.py` 的驱动经验，不把它作为运行依赖（那是本机自用的极简脚本，保持不动）。
+
+## 先读文档
+
+- `docs/technical-design.md`：目标、范围、事件协议、状态机、屏幕策略、限制、实施顺序。动代码前先读。
+- `docs/architecture.svg`：组件与数据流；`docs/ui-layout.svg`：屏幕布局草图。
+
+## 当前阶段（2026-12-20）
+
+只有设计文档，没有实现代码。在用户明确说「开始实现」之前，不要写实现代码，也不要安装 hooks 或 DSH 插件。
+
+## 不变量
+
+- **只观察，不改变宿主行为**：
+  - DSH 的 waterfall 监听器必须调用且只调用一次 `next()`，按原样返回 outcome、按原样抛出错误；不能认领或修改审批结果。
+  - Codex hook 一律 exit 0 且 stdout 为空（`Stop` / `Interrupt` / `SubagentStop` 的 exit 0 输出必须是 JSON，只有空输出才算不干扰）；不输出 decision。
+  - 所有 adapter 的序列化、连接、超时失败都只能影响自己，不能影响宿主。
+- **屏幕只有一个写者**：只有 `petd` 打开 USB 屏。整屏刷新约 2–3 秒，禁止按 token 更新或高频动画；写屏期间把新事件攒起来，下一帧只发最新画面。
+- **屏幕 quirks**（来自 simple-turing-3.5 实机验证，不要「顺手修正」）：VID:PID `1a86:5722`，interface 1，bulk OUT `0x03`，IN `0x82`；初始化顺序为 HELLO → ScreenOn → 亮度 → 11 字节方向命令（`buf[6] = 103`，反向横屏）；不要在横屏后 Clear，不要发 Reset；每条命令独立 USB transfer，命令与像素数据间隔 10 ms，像素按 4096 字节分块。
+- **本地隐私**：daemon 只监听 Unix socket（权限 0600），不联网；不把 prompt、工具参数、模型输出写日志，只保留显示状态所需的短文本。
+- **不碰已有配置**：不能覆盖 `~/.codex/config.toml` 的 `notify`（被 Computer Use 占用）；不能改 DSH 安装目录或手改 DSH profile；DSH 插件通过官方插件安装流程；Codex hooks 写 `~/.codex/hooks.json`，且需要用户在 Codex 里审核信任。
+- **不做过度抽象**：没有配置界面、插件系统、多屏幕/多平台支持；先跑通「macOS + DSH + Codex + 这块屏」。
+
+## 计划目录（实现后更新）
+
+- `pet/`：daemon（socket、状态机、调度、渲染）、屏幕驱动
+- `dsh-plugin/`：DSH Host 插件包
+- `codex-hooks/`：Codex hook 适配入口
+- `assets/`：桌宠素材
+- `docs/`：方案与图（架构变化时同步改文档和 SVG）
+- `tests/`：单测和事件 fixtures
+
+## 约定
+
+- 文档、注释、界面文案用中文；代码标识符用英文。
+- 事件协议改动必须升 `v` 并更新 `docs/technical-design.md`；daemon 安静忽略未知版本/事件。
+- 状态与优先级只在一处实现（`pet` 的状态模型和展示策略）；adapter 只做翻译。
+- 时间相关逻辑注入 clock，方便测试 TTL 与合并渲染。
+- 提交按主题拆小；不提交 `.venv`、`node_modules`、日志、本地状态。
+- 实现顺序按方案：daemon + 屏幕 → DSH 插件 → Codex hooks → LaunchAgent / 安装。每完成一个阶段先停下汇报，等用户确认。
+
+## 验证
+
+- 无硬件时用假屏幕后端输出 PNG，跑 reducer 单测。
+- 有硬件时至少手工验证：启动、空闲、工作中、等你处理（审批/提问）、完成、失败、空闲回退、断屏重连。
+- DSH 的 `approval/request` 是否只在真正要问用户时出现，需要用真实会话确认（grace 只过滤「立即自动解决」的请求）。
