@@ -30,6 +30,7 @@ class Scene:
     error_code: str | None = None
     working_count: int = 0
     more_count: int = 0
+    working_titles: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -434,6 +435,7 @@ class PetModel:
         ]
         if working_sessions:
             count = len(working_sessions)
+            titles = tuple(session.title for session in working_sessions)
             if count == 1:
                 session = working_sessions[0]
                 return (
@@ -442,6 +444,7 @@ class PetModel:
                         source=session.source,
                         title=session.title,
                         working_count=1,
+                        working_titles=titles,
                     ),
                     None,
                 )
@@ -452,6 +455,7 @@ class PetModel:
                     source=next(iter(sources)) if len(sources) == 1 else None,
                     title=f"{count} 个任务进行中",
                     working_count=count,
+                    working_titles=titles if count <= 3 else (),
                 ),
                 None,
             )

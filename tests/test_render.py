@@ -5,7 +5,7 @@ from __future__ import annotations
 from PIL import Image
 
 from pet.model import Scene, SceneKind
-from pet.render import _clip_columns, _columns, _font, fit_text, render, render_png
+from pet.render import _Painter, _clip_columns, _columns, _font, fit_text, render, render_png
 
 TITLE = "修复一个非常非常长的标题，确保它不会溢出卡片边界"
 SUMMARY = "正在运行一个步骤很多的命令，并检查所有可能出现的错误分支"
@@ -34,6 +34,48 @@ def test_source_badges_change_output() -> None:
     codex = render(Scene(kind=SceneKind.WORKING, source="codex", title="任务", working_count=1))
     mixed = render(Scene(kind=SceneKind.WORKING, source=None, title="2 个任务进行中", working_count=2))
     assert len({dsh.tobytes(), codex.tobytes(), mixed.tobytes()}) == 3
+
+
+def test_two_or_three_working_titles_draw_each_row_instead_of_the_summary(monkeypatch) -> None:
+    drawn: list[str] = []
+    original = _Painter.text
+
+    def record(self, x, y, value, **kwargs):
+        drawn.append(value)
+        return original(self, x, y, value, **kwargs)
+
+    monkeypatch.setattr(_Painter, "text", record)
+    two = Scene(
+        kind=SceneKind.WORKING,
+        title="2 个任务进行中",
+        working_count=2,
+        working_titles=("修复登录", "重构支付"),
+    )
+    assert render(two).size == (480, 320)
+    assert "修复登录" in drawn and "重构支付" in drawn
+    assert "2 个任务进行中" not in drawn
+
+    drawn.clear()
+    three = Scene(
+        kind=SceneKind.WORKING,
+        title="3 个任务进行中",
+        working_count=3,
+        working_titles=("修复登录", "重构支付", "非常长的任务标题" * 20),
+    )
+    assert render(three).size == (480, 320)
+    assert {"修复登录", "重构支付"} <= set(drawn)
+    assert any(label.endswith("…") for label in drawn)
+    assert "3 个任务进行中" not in drawn
+
+    drawn.clear()
+    four = Scene(
+        kind=SceneKind.WORKING,
+        title="4 个任务进行中",
+        working_count=4,
+        working_titles=(),
+    )
+    assert render(four).size == (480, 320)
+    assert "4 个任务进行中" in drawn
 
 
 def test_render_handles_empty_and_long_text_without_blowing_up() -> None:

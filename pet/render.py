@@ -551,6 +551,11 @@ def _wide_eyes(p: _Painter, cx: int, cy: int) -> None:
 def _draw_card(p: _Painter, scene: Scene) -> None:
     palette = p.palette
     kind = scene.kind
+    working_titles = (
+        scene.working_titles
+        if kind == SceneKind.WORKING and 2 <= len(scene.working_titles) <= 3
+        else ()
+    )
     if kind == SceneKind.IDLE:
         p.text(196, 164, "休息中", size=28, weight="bold", fill="#4C1D95")
         for index, radius in enumerate((3.2, 2.4, 1.8)):
@@ -558,7 +563,8 @@ def _draw_card(p: _Painter, scene: Scene) -> None:
         return
 
     if kind == SceneKind.WORKING:
-        x0, y0, x1, y1 = 184, 84, 460, 222
+        card_bottom = 236 if len(working_titles) == 2 else 252 if len(working_titles) == 3 else 222
+        x0, y0, x1, y1 = 184, 84, 460, card_bottom
     elif kind == SceneKind.DONE:
         x0, y0, x1, y1 = 184, 72, 460, 246
     elif kind == SceneKind.WAITING:
@@ -579,6 +585,21 @@ def _draw_card(p: _Painter, scene: Scene) -> None:
         for index, strength in enumerate((1.0, 0.55, 0.25)):
             dot = _mix(palette.card_fill, palette.accent, strength)
             p.ellipse(right - 27 + index * 12, header_y, 3, 3, fill=dot)
+        if working_titles:
+            size = 17 if len(working_titles) == 2 else 16
+            step = 31 if len(working_titles) == 2 else 26
+            row_font = _font_at(size, "bold")
+            for index, value in enumerate(working_titles):
+                row_y = y0 + 69 + index * step
+                dot = _mix(palette.card_fill, palette.accent, (0.95, 0.65, 0.45)[index])
+                p.ellipse(left + 4, row_y, 3.2, 3.2, fill=dot)
+                title = fit_text(value, row_font, (right - left - 16) * SCALE, 28)
+                p.text(left + 16, row_y, title, size=size, weight="bold", fill="#1F2937")
+            bar_y = y1 - 22
+            bar_color = _mix(palette.card_fill, palette.accent, 0.28)
+            p.rounded(left, bar_y, left + 62, bar_y + 4, 2, fill=bar_color)
+            p.rounded(left + 68, bar_y, left + 100, bar_y + 4, 2, fill=_mix(palette.card_fill, palette.accent, 0.16))
+            return
         title_font = _font_at(20, "bold")
         title = fit_text(scene.title or "工作中", title_font, (right - left) * SCALE, 36)
         p.text(left, y0 + 80, title, size=20, weight="bold", fill="#1F2937")

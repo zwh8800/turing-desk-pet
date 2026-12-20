@@ -352,6 +352,7 @@ def test_mixed_sources_working_summary() -> None:
     assert scene.source is None
     assert scene.title == "2 个任务进行中"
     assert scene.working_count == 2
+    assert scene.working_titles == ("DSH 任务", "Codex 任务")
 
     model.handle(ev("turn.finished", source="codex", sid="c", tid="turn-1", at=T0 + 20, result="completed"), T0 + 20)
     scene = model.advance(T0 + 30)
@@ -362,6 +363,43 @@ def test_mixed_sources_working_summary() -> None:
     assert model.advance(T0 + 20_020).kind is SceneKind.WORKING
     assert model.current_scene.source == "dsh"
     assert model.current_scene.title == "DSH 任务"
+
+
+def test_two_to_three_working_sessions_keep_titles_and_more_fall_back_to_summary() -> None:
+    model = make_model()
+    started = start(model, sid="one", title="修复登录", at=T0)
+    assert started.title == "修复登录"
+    assert started.working_titles == ("修复登录",)
+
+    scene = start(model, sid="two", title="补全测试", at=T0 + 10)
+    assert scene.working_count == 2
+    assert scene.title == "2 个任务进行中"
+    assert scene.working_titles == ("修复登录", "补全测试")
+
+    scene = start(model, sid="three", title="更新文档", at=T0 + 20)
+    assert scene.working_count == 3
+    assert scene.title == "3 个任务进行中"
+    assert scene.working_titles == ("修复登录", "补全测试", "更新文档")
+
+    scene = start(model, sid="four", title="第四个任务", at=T0 + 30)
+    assert scene.working_count == 4
+    assert scene.title == "4 个任务进行中"
+    assert scene.working_titles == ()
+
+    scene = model.handle(ev("session.ended", sid="four", at=T0 + 40), T0 + 40)
+    assert scene.kind is SceneKind.WORKING
+    assert scene.title == "3 个任务进行中"
+    assert scene.working_titles == ("修复登录", "补全测试", "更新文档")
+
+    scene = model.handle(
+        ev("turn.progress", sid="one", tid="turn-1", title="修复登录并补回归", at=T0 + 50),
+        T0 + 50,
+    )
+    assert scene.working_titles == ("修复登录并补回归", "补全测试", "更新文档")
+
+    scene = model.handle(ev("session.ended", sid="two", at=T0 + 60), T0 + 60)
+    assert scene.title == "2 个任务进行中"
+    assert scene.working_titles == ("修复登录并补回归", "更新文档")
 
 
 def test_waiting_without_turn_id_on_existing_working_session() -> None:
