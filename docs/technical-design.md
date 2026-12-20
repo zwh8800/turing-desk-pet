@@ -1,6 +1,6 @@
 # 技术方案：Turing 桌宠
 
-> 状态：草案 v0.1，2026-12-20  
+> 状态：阶段一已实现；阶段二起待确认（2026-12-20）
 > 第一目标平台：macOS  
 > 事件源：DSH（Host 插件）+ Codex（用户级 hooks）  
 > 屏幕：Turing Smart Screen 3.5"（480×320，USB bulk，反向横屏）
@@ -38,7 +38,7 @@
 - 远程通知（手机推送、邮件、IM）、云端同步、远程查看。
 - 从屏幕反向控制 DSH / Codex（这块屏只显示，不做输入设备）。
 - 在屏幕上展示 token 流、消息正文、工具调用的完整参数。
-- 图形配置界面、插件系统、主题系统。
+- 图形配置界面、插件系统、主题系统；只保留 `petd` 启动参数和一处常量配置，不做在线素材市场或自动下载。
 - 子代理（DSH subagent / Codex Subagent）单独弹通知。
 
 先把「macOS + 这块屏 + DSH + Codex」做稳；以后要加东西，再在这个架构上加适配器，不提前抽象。
@@ -76,15 +76,16 @@
 | Codex hook 适配（`codex-hooks/`） | Python，仅标准库足够 | 每个 hook 一个短命进程 | 读 stdin 的 hook JSON，翻译成统一事件，发到 Unix socket，exit 0 |
 | LaunchAgent | plist | 用户登录会话 | 拉起并守护 `petd`；日志写到 `~/Library/Logs/turing-desk-pet/` |
 
-计划目录：
+目录：
 
 ```text
 turing-desk-pet/
-├── pet/                  # petd：协议、状态模型、展示策略、渲染、USB 驱动
+├── pet/                  # petd：协议、状态模型、展示策略、渲染、USB 驱动、Petdex 素材加载
 ├── dsh-plugin/           # DSH Host 插件包（独立 package）
 ├── codex-hooks/          # Codex hook 适配入口
-├── assets/               # 桌宠场景素材、字体选择
+├── assets/               # 内置桌宠场景素材、字体选择
 ├── docs/                 # 本方案与 SVG 图
+├── previews/             # 五个状态的离线 PNG 预览
 ├── tests/                # 状态机/渲染单测与事件 fixtures
 ├── pyproject.toml
 └── README.md
@@ -344,13 +345,13 @@ function observe(requestId, waiting, next) {
 - 失败提醒：累计展示约 30 秒后出队。
 - 排队超过 10 分钟还没轮到的提醒丢弃，避免很久以前的结果突然弹出来。
 - 同一会话同一轮只生成一个提醒；重复的 terminal 事件不会再生成第二个。
-- 数值先集中放在 `pet` 的一个常量/配置对象里，不做配置界面。用下来不合适只改这一处。
+- TTL 等数值先集中放在 `pet` 的一个常量/配置对象里，不做配置界面。用下来不合适只改这一处。
 
 ### 6.5 什么时候渲染
 
 - `petd` 进程只有一个写屏者。它把 USB 初始化/写帧放在主循环的「需要时」路径上：先把 socket 里已有的事件全部读完、合并成最新状态，再计算当前画面；画面（scene + 文案）变化时才生成图像并发送整帧。
 - 写屏期间新到的事件留在 Unix socket 的内核缓冲里，写完下一轮一起处理；不会出现两个帧交错写屏。事件量很小（每个 turn 几次到几十次），不需要持久队列。
-- 画面没变不重发。没有连续动画：v1 的宠物状态都是静态场景图，不按 token 更新，也不做需要高频刷新的眨眼/行走动画（整屏写一次要 2–3 秒）。以后要做局部动画，需要先支持局部刷新并重新评估带宽，不在 v1 范围。
+- 画面没变不重发。没有连续动画：v1 的宠物状态都是静态场景图，不按 token 更新，也不做需要高频刷新的眨眼/行走动画（整屏写一次要 2–3 秒）。Petdex 多帧素材也只取每个状态的代表帧，不逐帧播放。以后要做局部动画，需要先支持局部刷新并重新评估带宽，不在 v1 范围。
 - 启动：打开屏幕并初始化后，先发当前画面（无会话时是空闲场景）；屏幕没插或打开失败时 daemon 不退出，按固定间隔重试，期间状态照常更新，屏幕恢复后发送最新画面。
 
 ## 7. 屏幕驱动与渲染
@@ -361,7 +362,8 @@ function observe(requestId, waiting, next) {
 
 - 依赖：`pyusb` + `libusb`（`brew install libusb`）、`Pillow`、`numpy`。
 - 设备：`usb.core.find(idVendor=0x1A86, idProduct=0x5722)`；`claim_interface(1)`；macOS 上不做需要 root 的 `detach_kernel_driver`。
-- 初始化：`HELLO`（6 字节，读 6 字节响应，超时 200 ms；官方屏通常不响应）→ `ScreenOn` → `SetBrightness(50)` → 等 0.1 s → 11 字节方向包（`buf[5]=CMD_SET_ORIENTATION`，`buf[6]=103`，宽高 480×320）→ 等 0.1 s。
+- 初始化：`HELLO`（6 字节，读 6 字节响应，超时 200 ms；官方屏通常不响应）→ `ScreenOn` → `SetBrightness`（默认 100%，值 `255 - percent × 2.55`，向下取整）→ 等 0.1 s → 11 字节方向包（`buf[5]=CMD_SET_ORIENTATION`，`buf[6]=103`，宽高 480×320）→ 等 0.1 s。
+- 亮度默认由 `pet/config.py` 的 `BRIGHTNESS_PERCENT = 100` 决定，可用 `-b/--brightness 0-100` 覆盖。参数只接受 0–100 的整数；越界或非整数在启动时拒绝。驱动层同样把传入值限制在 0–100。
 - 显示整帧：6 字节 `CMD_DISPLAY_BITMAP` 命令包（x=0,y=0,ex=479,ey=319，单独一次 USB transfer）→ 等 10 ms → RGB565 小端像素数据按 4096 字节分块写（每块一次 transfer）。480 像素宽使每行是 64 字节 USB 包的整数倍，不会出现跨包半像素。
 - 不调用 `Clear`、不发 `Reset`。这两个在 480×320 横屏的调试中会造成清屏/方向重置/把命令误当像素数据的问题（详细来由见 simple-turing-3.5 的实验记录）。
 - 每个命令单独一次 `write`；`write` 超时先设 10 秒。错误处理：`USBError` / 设备消失时释放接口、关闭设备，回到「屏幕不可用」状态并间隔重试，不崩溃。
@@ -384,7 +386,12 @@ function observe(requestId, waiting, next) {
   - **完成**：绿色勾；来源、会话标题、「已完成」（DSH completed）或「已结束」（Codex / 中性 result）。
   - **失败**：红色「出错了」；来源、标题、简短 error code/摘要（不超过一行，超出省略）。
 - 文本截断：标题最多约 18 个全角字符、摘要最多约 22 个，超出用省略号；去掉换行；不因为标题过长改变布局。渲染结果纯文本绘制，不解析 HTML/Markdown。
-- 配色与角色造型先做成可替换的静态素材（`assets/`）。宠物形象可以后定；技术方案只要求五个场景和布局。不要用动画或视频来增加刷新负担。
+- 配色与角色造型先做成可替换的静态素材（`assets/`）。默认是内置橘猫；也可以启动时用 `--pet DIR` 指定一份本地 Petdex 素材，不改代码即可换宠物。技术方案只要求五个场景和布局，不要用动画或视频来增加刷新负担。
+- Petdex 素材加载规则（`pet/pets.py`）：
+  - 支持旧版 `pet.json`（无 `schemaVersion`；`spriteVersionNumber` 省略按 1）：8 列网格，v1 为 8×9 行、v2 为 8×11 行，单帧 192×208，整张图等比缩放。`spritesheetPath` 缺省时在 `spritesheet.webp` / `spritesheet.png` 中查找。
+  - 支持 `schemaVersion: 3` 的 `atlas`：校验声明尺寸、单帧尺寸、行列整除、状态名、`row`、`frames` 和可选 `frameDurationMs`；必须声明 `idle`，状态可以只声明一部分。其它 v3 扩展字段忽略。
+  - 五个场景只取静态代表帧：空闲→`idle` 第 1 帧，工作中→`running` 第 2 帧（不足则最后一帧），等你处理→`waiting` 第 1 帧，完成→`jumping` 第 3 帧，失败→`failed` 第 1 帧。素材没声明某个状态时回退到 `idle` 第 1 帧。不播放帧序列、不按帧计时。
+  - 素材必须是本地目录内的相对路径，拒绝网络 URL、绝对路径和目录逃逸；校验失败时 `petd` 打印中文原因并返回 1，不启动 daemon。`petd` 本身不下载素材；需要 Petdex 素材时由用户自行用官方 CLI 安装到本地（例如 `~/.codex/pets/<slug>/`）再传给 `--pet`。第三方素材不随本仓库分发，使用前确认授权。
 - 场景对象（纯数据）→ 渲染器 → 480×320 PIL Image → RGB565 小端 → 屏幕。纯数据场景可被测试直接断言；渲染器可在无硬件时把图存成 PNG 做快照测试。
 
 ## 8. 进程、安装与运行
@@ -394,7 +401,7 @@ function observe(requestId, waiting, next) {
 ### 8.1 Python 环境与常驻进程
 
 - Python 3.12+（本机当前 3.14.6），项目内 `.venv`；`pip install pyusb Pillow numpy`。libusb 用 Homebrew 安装。
-- `petd` 模块入口：`.venv/bin/python -m pet.daemon`。
+- `petd` 模块入口：`.venv/bin/python -m pet.daemon [--brightness 0-100] [--pet DIR]`。不带参数时使用内置橘猫和 100% 亮度；`--pet` 指向包含 `pet.json` 与精灵图的本地目录。
 - LaunchAgent：`~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`，`Label=com.turing-desk-pet.daemon`，`ProgramArguments` 指向上面的解释器和模块，`RunAtLoad=true`、`KeepAlive=true`；工作目录为仓库路径；stdout/stderr 写 `~/Library/Logs/turing-desk-pet/`。
 - 不要用 `KeepAlive` 配合会立刻退出的旧式脚本（旧的 `com.turing.screen.off` 循环熄屏就是这种模式），这里的 `petd` 是长期驻留进程。
 - 安装/升级后 `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`；停用用 `launchctl bootout gui/$UID/com.turing-desk-pet.daemon`。安装脚本请用户确认后再做。
@@ -447,6 +454,7 @@ function observe(requestId, waiting, next) {
 | --- | --- | --- |
 | 状态机单测 | 纯函数 reducer + 注入 clock；用合成事件 | 优先级、去重、乱序 old-turn 忽略、TTL、排队、Codex pending 清理都有测试 |
 | 渲染快照 | 无硬件驱动保存 480×320 PNG | 五个场景（空闲/工作中/等你/完成/失败）和长标题截断符合布局；没有文字溢出 |
+| 素材加载 | 合成 Petdex v1/v2/v3 图集与错误清单，真实样例五态目检 | 尺寸、版本、状态、路径校验正确；缺失状态回退 idle；只取静态代表帧，不逐帧播放 |
 | 协议测试 | 用本机假客户端往 socket 写 JSON Lines | 畸形/超长/未知事件被忽略；事件按预期驱动状态 |
 | 驱动冒烟 | 真机跑测试图 + 屏幕能显示 | 方向、颜色、分块正确；无花屏 |
 | DSH 集成 | 真实 DSH 会话：普通回合、失败、审批、提问 | 屏幕状态正确；审批/回答结果不被插件改变；等待在回答后清除；自动审批不弹等待（或确认 grace 需调整） |
@@ -465,14 +473,14 @@ function observe(requestId, waiting, next) {
 3. **Codex hooks**：适配脚本、`hooks.json` 合并与信任说明；CLI/桌面验收。
 4. **常驻与安装**：LaunchAgent、安装/卸载文档；从干净环境走一遍安装流程。
 
-## 12. 还需用户确认的默认值
+## 12. 当前默认值
 
-我建议第一版先按下面的默认值做，不影响后面调整；如果不同意，开始实现前改：
+第一版按下面的默认值实现，之后仍可按需要调整：
 
-- 宠物形象/画风：先用简洁的卡通小宠物占位，五个状态各一张静态图；后续换素材不改代码。
+- 宠物形象/画风：默认使用内置橘猫静态素材；可用 `--pet DIR` 加载本地 Petdex v1/v2/v3 图集，每个状态只取一张代表帧。
 - 完成提醒展示 20 秒，失败提醒 30 秒；等待不会自动消失。
 - 只显示顶层会话，子代理不单独提醒；多个并行任务显示数量，不轮流翻页。
-- 只做这块 480×320 横屏；亮度假定 50%。
+- 只做这块 480×320 横屏；亮度默认 100%，可用 `-b/--brightness 0-100` 配置。
 
 ## 13. 参考
 
@@ -480,3 +488,4 @@ function observe(requestId, waiting, next) {
 - Codex hooks 输入/输出 schema：<https://raw.githubusercontent.com/openai/codex/main/codex-rs/hooks/src/schema.rs>
 - DSH 0.3.0-rc.2 运行中实例的 Host 事件契约（本机 2026-12-20 用 `cordis_inspect` 核对）
 - 屏幕驱动来源：本机 `turing-smart-screen-python/simple-turing-3.5/main.py`（基于上游 PR #1138 的 USB bulk 思路，<https://github.com/mathoudebine/turing-smart-screen-python/pull/1138>；原 issue：<https://github.com/mathoudebine/turing-smart-screen-python/issues/7#issuecomment-7003732361>）
+- Petdex 格式与样例：<https://github.com/crafter-station/petdex>（本机参考 commit `917ede6`；项目站点 <https://petdex.dev/>）

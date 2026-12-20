@@ -60,6 +60,25 @@ python3 -m venv .venv
 - 等待状态不会自动消失；`done` / `failed` 提醒按 TTL（20 s / 30 s）回到空闲。`idle` 只清理演示会话与等待，不强制清掉已完成的提醒。
 - 屏幕不可用时 daemon 仍会接收事件并在 5 s 后重试；事件与协议定义见[技术方案](docs/technical-design.md)。
 
+### 亮度与桌宠素材
+
+```bash
+# 亮度 0–100，默认 100%
+.venv/bin/python -m pet.daemon --brightness 60
+
+# 换成本地 Petdex 素材（v1/v2 网格图或 v3 atlas）
+.venv/bin/python -m pet.daemon --pet ~/.codex/pets/boba
+
+# 查看参数说明
+.venv/bin/python -m pet.daemon --help
+```
+
+- 不传 `--pet` 时使用内置橘猫。
+- 支持 Petdex 旧版 8×9 / 8×11 网格和 v3 `atlas`；每个状态只取一张静态代表帧，不播放逐帧动画。缺失状态回退到 `idle` 首帧。
+- `--pet` 指向含 `pet.json` 和精灵图的本地目录；素材路径必须留在该目录内，`petd` 不下载素材。可用 [Petdex CLI](https://github.com/crafter-station/petdex) 自行安装，例如 `npx petdex install boba` 后传入 `~/.codex/pets/boba`。第三方素材不随本仓库分发，请自行确认授权。
+- 素材校验失败时 `petd` 会给出中文原因并退出（返回码 1），不会带着坏素材启动。
+- 弹窗/提醒 TTL 等内部常量集中在 `pet/config.py`，不做图形配置。
+
 离线预览与测试：
 
 ```bash

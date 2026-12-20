@@ -13,7 +13,7 @@
 
 ## 当前阶段（2026-12-20）
 
-只有设计文档，没有实现代码。在用户明确说「开始实现」之前，不要写实现代码，也不要安装 hooks 或 DSH 插件。
+阶段一（`petd` + 屏幕）已实现并通过测试；按用户追加要求增加了亮度启动参数和本地 Petdex 素材加载。阶段二（DSH 插件）、阶段三（Codex hooks）、阶段四（LaunchAgent）尚未开始，等用户确认后再进入，不要提前安装 hooks 或 DSH 插件。
 
 ## 不变量
 
@@ -23,17 +23,19 @@
   - 所有 adapter 的序列化、连接、超时失败都只能影响自己，不能影响宿主。
 - **屏幕只有一个写者**：只有 `petd` 打开 USB 屏。整屏刷新约 2–3 秒，禁止按 token 更新或高频动画；写屏期间把新事件攒起来，下一帧只发最新画面。
 - **屏幕 quirks**（来自 simple-turing-3.5 实机验证，不要「顺手修正」）：VID:PID `1a86:5722`，interface 1，bulk OUT `0x03`，IN `0x82`；初始化顺序为 HELLO → ScreenOn → 亮度 → 11 字节方向命令（`buf[6] = 103`，反向横屏）；不要在横屏后 Clear，不要发 Reset；每条命令独立 USB transfer，命令与像素数据间隔 10 ms，像素按 4096 字节分块。
+- **亮度与素材**：默认亮度 100%，`-b/--brightness 0-100` 可配；`--pet DIR` 只读本地 Petdex v1/v2 网格或 v3 atlas。只取每个状态的静态代表帧，缺失状态回退 `idle` 首帧；素材路径不得出目录、不联网下载，第三方美术不提交仓库。
 - **本地隐私**：daemon 只监听 Unix socket（权限 0600），不联网；不把 prompt、工具参数、模型输出写日志，只保留显示状态所需的短文本。
 - **不碰已有配置**：不能覆盖 `~/.codex/config.toml` 的 `notify`（被 Computer Use 占用）；不能改 DSH 安装目录或手改 DSH profile；DSH 插件通过官方插件安装流程；Codex hooks 写 `~/.codex/hooks.json`，且需要用户在 Codex 里审核信任。
 - **不做过度抽象**：没有配置界面、插件系统、多屏幕/多平台支持；先跑通「macOS + DSH + Codex + 这块屏」。
 
-## 计划目录（实现后更新）
+## 目录
 
-- `pet/`：daemon（socket、状态机、调度、渲染）、屏幕驱动
+- `pet/`：daemon（socket、状态机、调度、渲染）、屏幕驱动、Petdex 素材加载（`pets.py`）
 - `dsh-plugin/`：DSH Host 插件包
 - `codex-hooks/`：Codex hook 适配入口
 - `assets/`：桌宠素材
 - `docs/`：方案与图（架构变化时同步改文档和 SVG）
+- `previews/`：内置橘猫的五态离线预览
 - `tests/`：单测和事件 fixtures
 
 ## 约定
