@@ -32,6 +32,24 @@ hook = _load_module("codex_hook", HOOK_FILE)
 install = _load_module("codex_hook_install", INSTALL_FILE)
 
 
+@pytest.fixture(autouse=True)
+def _isolated_session_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        hook, "SESSION_INDEX_PATH", tmp_path / "session_index.jsonl"
+    )
+
+
+def _write_session_index(path: Path, lines: list[Any]) -> None:
+    path.write_text(
+        "\n".join(
+            line if isinstance(line, str) else json.dumps(line, ensure_ascii=False)
+            for line in lines
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
 def payload(kind: str, **extra: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "session_id": "sess-1",
@@ -58,6 +76,52 @@ def test_user_prompt_started_and_only_safe_metadata():
         "title": "project",
     }
     assert "TOP-SECRET-PROMPT" not in json.dumps(event, ensure_ascii=False)
+
+
+def test_title_uses_latest_codex_session_name(tmp_path: Path):
+    index = tmp_path / "session_index.jsonl"
+    _write_session_index(
+        index,
+        [
+            {"id": "other-session", "thread_name": "别的会话"},
+            "{broken json",
+            {"id": "sess-1", "thread_name": "旧名称"},
+            {"id": "sess-1", "thread_name": "  优化日期栏吸附交互  "},
+        ],
+    )
+    event = hook.translate(payload("UserPromptSubmit"), 1)
+    assert event["title"] == "优化日期栏吸附交互"
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [],
+        ["{broken json"],
+        [{"id": "sess-1", "thread_name": "   "}],
+        [{"id": "sess-1", "thread_name": 123}],
+        [{"id": "other-session", "thread_name": "别的会话"}],
+    ],
+)
+def test_title_falls_back_to_cwd_without_usable_session_name(
+    tmp_path: Path, lines: list[Any]
+):
+    _write_session_index(tmp_path / "session_index.jsonl", lines)
+    assert hook.translate(payload("UserPromptSubmit"), 1)["title"] == "project"
+
+
+def test_missing_session_index_falls_back_to_cwd():
+    assert hook.translate(payload("UserPromptSubmit"), 1)["title"] == "project"
+
+
+def test_title_from_session_index_is_clipped(tmp_path: Path):
+    _write_session_index(
+        tmp_path / "session_index.jsonl",
+        [{"id": "sess-1", "thread_name": "会" * 600}],
+    )
+    event = hook.translate(payload("UserPromptSubmit"), 1)
+    assert len(event["title"]) == hook.MAX_TITLE
+    assert event["title"] == "会" * hook.MAX_TITLE
 
 
 def test_permission_request_has_no_tool_input_or_decision():
@@ -177,9 +241,14 @@ def test_send_event_to_missing_socket_is_silent(short_tmp: Path):
     assert hook.send_event({"v": 1}, short_tmp / "missing.sock") is False
 
 
-def _run_hook(stdin: bytes, socket_path: Path) -> subprocess.CompletedProcess[bytes]:
+def _run_hook(
+    stdin: bytes, socket_path: Path, codex_home: Path | None = None
+) -> subprocess.CompletedProcess[bytes]:
     env = os.environ.copy()
     env["TURING_PET_SOCKET"] = str(socket_path)
+    env["CODEX_HOME"] = str(
+        codex_home if codex_home is not None else socket_path.parent
+    )
     return subprocess.run(
         [sys.executable, str(HOOK_FILE)],
         input=stdin,
@@ -189,7 +258,9 @@ def _run_hook(stdin: bytes, socket_path: Path) -> subprocess.CompletedProcess[by
     )
 
 
-def _run_hook_with_server(stdin: bytes, socket_path: Path) -> tuple[subprocess.CompletedProcess[bytes], bytes]:
+def _run_hook_with_server(
+    stdin: bytes, socket_path: Path, codex_home: Path | None = None
+) -> tuple[subprocess.CompletedProcess[bytes], bytes]:
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(socket_path))
     server.listen(1)
@@ -213,7 +284,7 @@ def _run_hook_with_server(stdin: bytes, socket_path: Path) -> tuple[subprocess.C
     thread = threading.Thread(target=accept, daemon=True)
     thread.start()
     try:
-        result = _run_hook(stdin, socket_path)
+        result = _run_hook(stdin, socket_path, codex_home)
         thread.join(timeout=3)
     finally:
         server.close()
@@ -233,6 +304,22 @@ def test_hook_subprocess_forwards_one_event_and_prints_nothing(short_tmp: Path):
     assert event["source"] == "codex"
     assert event["event"] == "input.waiting"
     assert event["request_id"] == "codex:sess-1:turn-1:permission"
+
+
+def test_hook_subprocess_reads_session_name_from_codex_home(short_tmp: Path):
+    _write_session_index(
+        short_tmp / "session_index.jsonl",
+        [{"id": "sess-1", "thread_name": "屏幕上的会话标题"}],
+    )
+    result, received = _run_hook_with_server(
+        json.dumps(payload("UserPromptSubmit")).encode(),
+        short_tmp / "pet.sock",
+        codex_home=short_tmp,
+    )
+    assert result.returncode == 0
+    assert result.stdout == b""
+    assert result.stderr == b""
+    assert json.loads(received)["title"] == "屏幕上的会话标题"
 
 
 def test_hook_subprocess_ignores_invalid_input_and_missing_daemon(short_tmp: Path):

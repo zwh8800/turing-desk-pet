@@ -27,6 +27,10 @@ DEFAULT_SOCKET_PATH = (
     Path.home() / "Library/Application Support/turing-desk-pet/petd.sock"
 )
 SOCKET_PATH = Path(os.environ.get("TURING_PET_SOCKET", str(DEFAULT_SOCKET_PATH)))
+SESSION_INDEX_PATH = (
+    Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    / "session_index.jsonl"
+)
 
 EVENT_MAP = {
     "UserPromptSubmit": "turn.started",
@@ -52,6 +56,26 @@ def _title_from_cwd(cwd: str | None) -> str | None:
         return None
     name = Path(cwd).name
     return _text(name or cwd, MAX_TITLE)
+
+
+def _title_from_session_index(session_id: str) -> str | None:
+    """读取 Codex 的会话索引；同一会话以最后一条记录为准。"""
+
+    title: str | None = None
+    try:
+        with SESSION_INDEX_PATH.open(encoding="utf-8") as index:
+            for line in index:
+                try:
+                    record = json.loads(line)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(record, dict) or record.get("id") != session_id:
+                    continue
+                name = record.get("thread_name")
+                title = _text(name.strip(), MAX_TITLE) if isinstance(name, str) else None
+    except (OSError, UnicodeError):
+        return None
+    return title
 
 
 def _permission_request_id(session_id: str, turn_id: str) -> str:
@@ -89,7 +113,7 @@ def translate(payload: Any, now_ms: int) -> dict[str, Any] | None:
         event["turn_id"] = turn_id
 
     cwd = _text(payload.get("cwd"), MAX_CWD)
-    title = _title_from_cwd(cwd)
+    title = _title_from_session_index(session_id) or _title_from_cwd(cwd)
     if cwd is not None:
         event["cwd"] = cwd
     if title is not None:
