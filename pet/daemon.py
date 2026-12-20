@@ -1,0 +1,360 @@
+"""petd：本地 Unix socket → 状态模型 → 单线程写屏。"""
+
+from __future__ import annotations
+
+import errno
+import os
+import selectors
+import signal
+import socket
+import stat
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from .config import (
+    CLIENT_TIMEOUT_SECONDS,
+    SCREEN_RETRY_SECONDS,
+    SOCKET_MAX_LINE_BYTES,
+    default_socket_path,
+    ensure_state_dir,
+)
+from .display import ScreenBackend, UsbScreen
+from .model import PetModel, Scene
+from .protocol import ProtocolError, decode_event
+from .render import render
+
+
+def monotonic_ms() -> int:
+    return time.monotonic_ns() // 1_000_000
+
+
+class DaemonError(RuntimeError):
+    pass
+
+
+class PetDaemon:
+    def __init__(
+        self,
+        socket_path: str | Path | None = None,
+        *,
+        backend_factory: Callable[[], ScreenBackend] = UsbScreen,
+        clock_ms: Callable[[], int] = monotonic_ms,
+        model: PetModel | None = None,
+        retry_seconds: float = SCREEN_RETRY_SECONDS,
+        log: Callable[[str], None] | None = None,
+    ) -> None:
+        self.socket_path = Path(socket_path) if socket_path is not None else default_socket_path()
+        self._backend_factory = backend_factory
+        self._clock_ms = clock_ms
+        self._model = model if model is not None else PetModel()
+        self._retry_ms = max(0.0, retry_seconds * 1000)
+        self._log_fn = log
+        self._stop_requested = False
+        self._socket_created = False
+        self._wake_write: socket.socket | None = None
+        self._last_screen_error: str | None = None
+
+    def _log(self, message: str) -> None:
+        if self._log_fn is not None:
+            self._log_fn(message)
+        else:
+            print(message, file=sys.stderr, flush=True)
+
+    def handle_line(self, raw: bytes | str) -> bool:
+        """校验并应用一行事件；失败只影响这一条，调用方无需处理异常。"""
+
+        try:
+            event = decode_event(raw)
+        except (ProtocolError, ValueError, TypeError):
+            return False
+        self._model.handle(event, self._clock_ms())
+        return True
+
+    def _wake(self) -> None:
+        writer = self._wake_write
+        if writer is None:
+            return
+        try:
+            writer.send(b"x")
+        except (BlockingIOError, OSError):
+            pass
+
+    def request_stop(self) -> None:
+        self._stop_requested = True
+        self._wake()
+
+    def _on_signal(self, signum, frame) -> None:  # noqa: ANN001
+        self.request_stop()
+
+    def _prepare_directory(self) -> None:
+        try:
+            if self.socket_path == default_socket_path():
+                ensure_state_dir()
+            else:
+                self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise DaemonError(f"无法准备状态目录：{exc}") from exc
+
+    def _remove_stale_socket(self) -> None:
+        path = self.socket_path
+        if not (path.exists() or path.is_symlink()):
+            return
+        if not stat.S_ISSOCK(path.lstat().st_mode):
+            raise DaemonError(f"路径已存在且不是 socket：{path}")
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        probe.settimeout(CLIENT_TIMEOUT_SECONDS)
+        try:
+            probe.connect(str(path))
+        except (ConnectionRefusedError, FileNotFoundError):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+        except OSError as exc:
+            if exc.errno in {errno.ECONNREFUSED, errno.ENOENT}:
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+            elif exc.errno == errno.ETIMEDOUT or isinstance(exc, TimeoutError):
+                raise DaemonError("已有 petd 在运行（连接等待超时）") from exc
+            else:
+                raise DaemonError(f"无法检查已有 socket：{exc}") from exc
+        else:
+            raise DaemonError("已有 petd 在运行")
+        finally:
+            probe.close()
+
+    def _bind(self) -> socket.socket:
+        self._prepare_directory()
+        self._remove_stale_socket()
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        previous_umask = None
+        try:
+            previous_umask = os.umask(0o177)
+            server.bind(str(self.socket_path))
+            os.chmod(self.socket_path, 0o600)
+        except OSError as exc:
+            server.close()
+            raise DaemonError(f"无法监听 {self.socket_path}：{exc}") from exc
+        finally:
+            if previous_umask is not None:
+                os.umask(previous_umask)
+        self._socket_created = True
+        server.listen(32)
+        server.setblocking(False)
+        return server
+
+    def _cleanup_socket(self) -> None:
+        if not self._socket_created:
+            return
+        self._socket_created = False
+        try:
+            if stat.S_ISSOCK(self.socket_path.lstat().st_mode):
+                self.socket_path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+
+    def _read_line(self, conn: socket.socket) -> bytes | None:
+        limit = SOCKET_MAX_LINE_BYTES + 1
+        data = bytearray()
+        deadline = time.monotonic() + CLIENT_TIMEOUT_SECONDS
+        while b"\n" not in data and len(data) < limit:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            conn.settimeout(remaining)
+            try:
+                chunk = conn.recv(min(4096, limit - len(data)))
+            except (socket.timeout, TimeoutError, OSError):
+                break
+            if not chunk:
+                break
+            data.extend(chunk)
+        line, separator, _ = bytes(data).partition(b"\n")
+        if not separator and len(line) > SOCKET_MAX_LINE_BYTES:
+            return None
+        if not line:
+            return None
+        return line
+
+    def _accept_pending(self, server: socket.socket) -> None:
+        while not self._stop_requested:
+            try:
+                conn, _ = server.accept()
+            except BlockingIOError:
+                return
+            except OSError:
+                return
+            try:
+                raw = self._read_line(conn)
+                if raw is not None:
+                    self.handle_line(raw)
+            finally:
+                conn.close()
+
+    def _drain_wakeup(self, wake_read: socket.socket) -> None:
+        while True:
+            try:
+                if not wake_read.recv(1024):
+                    return
+            except BlockingIOError:
+                return
+            except OSError:
+                return
+
+    def _wait_seconds(
+        self, *, now_ms: int, scene: Scene, last_displayed: Scene | None, screen_present: bool, next_attempt_ms: int
+    ) -> float | None:
+        waits: list[int] = []
+        if not screen_present:
+            waits.append(next_attempt_ms - now_ms)
+        elif scene != last_displayed:
+            return 0.0
+        deadline = self._model.next_deadline_ms()
+        if deadline is not None:
+            waits.append(deadline - now_ms)
+        if not waits:
+            return None
+        return max(0, min(waits)) / 1000
+
+    def _open_screen(self):
+        backend = None
+        try:
+            backend = self._backend_factory()
+            backend.open()
+            return backend
+        except Exception as exc:
+            if backend is not None:
+                try:
+                    backend.close()
+                except Exception:
+                    pass
+            self._report_unavailable(exc)
+            return None
+
+    def _report_unavailable(self, exc: Exception) -> None:
+        message = f"屏幕不可用：{exc}"
+        if message != self._last_screen_error:
+            self._last_screen_error = message
+            self._log(message)
+
+    def _close_screen(self, backend) -> None:
+        try:
+            backend.close()
+        except Exception:
+            pass
+
+    def _loop(self, server: socket.socket, wake_read: socket.socket, wake_write: socket.socket) -> None:
+        self._wake_write = wake_write
+        selector = selectors.DefaultSelector()
+        selector.register(server, selectors.EVENT_READ, "server")
+        selector.register(wake_read, selectors.EVENT_READ, "wake")
+        screen = None
+        last_displayed: Scene | None = None
+        next_attempt_ms = 0
+        try:
+            while not self._stop_requested:
+                now_ms = self._clock_ms()
+                scene = self._model.advance(now_ms)
+                timeout = self._wait_seconds(
+                    now_ms=now_ms,
+                    scene=scene,
+                    last_displayed=last_displayed,
+                    screen_present=screen is not None,
+                    next_attempt_ms=next_attempt_ms,
+                )
+                for key, _ in selector.select(timeout):
+                    if key.data == "wake":
+                        self._drain_wakeup(wake_read)
+                    elif key.data == "server":
+                        self._accept_pending(server)
+                if self._stop_requested:
+                    break
+
+                now_ms = self._clock_ms()
+                scene = self._model.advance(now_ms)
+                newly_connected = False
+                if screen is None:
+                    if now_ms < next_attempt_ms:
+                        continue
+                    screen = self._open_screen()
+                    if screen is None:
+                        next_attempt_ms = self._clock_ms() + self._retry_ms
+                        last_displayed = None
+                        continue
+                    newly_connected = True
+                    last_displayed = None
+                elif scene == last_displayed:
+                    continue
+
+                try:
+                    image = render(scene)
+                    screen.show(image)
+                except Exception as exc:
+                    self._report_unavailable(exc)
+                    self._close_screen(screen)
+                    screen = None
+                    last_displayed = None
+                    next_attempt_ms = self._clock_ms() + self._retry_ms
+                    continue
+                last_displayed = scene
+                if newly_connected:
+                    self._last_screen_error = None
+                    self._log("屏幕已连接")
+        finally:
+            self._wake_write = None
+            if screen is not None:
+                self._close_screen(screen)
+            selector.close()
+
+    def serve_forever(self) -> None:
+        self._stop_requested = False
+        server: socket.socket | None = None
+        wake_read: socket.socket | None = None
+        wake_write: socket.socket | None = None
+        previous_handlers = {}
+        started = False
+        is_main = threading.current_thread() is threading.main_thread()
+        try:
+            server = self._bind()
+            wake_read, wake_write = socket.socketpair()
+            wake_read.setblocking(False)
+            wake_write.setblocking(False)
+            if is_main:
+                for signum in (signal.SIGINT, signal.SIGTERM):
+                    previous_handlers[signum] = signal.getsignal(signum)
+                    signal.signal(signum, self._on_signal)
+            self._log(f"petd 已启动：{self.socket_path}")
+            started = True
+            self._loop(server, wake_read, wake_write)
+        finally:
+            for signum, handler in previous_handlers.items():
+                signal.signal(signum, handler)
+            if server is not None:
+                server.close()
+            for sock in (wake_read, wake_write):
+                if sock is not None:
+                    sock.close()
+            self._cleanup_socket()
+            if started:
+                self._log("petd 已停止")
+
+
+def main() -> int:
+    daemon = PetDaemon()
+    try:
+        daemon.serve_forever()
+    except DaemonError as exc:
+        print(f"petd 启动失败：{exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

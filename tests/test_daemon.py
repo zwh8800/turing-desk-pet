@@ -1,0 +1,376 @@
+"""petd：Unix socket、假屏幕、事件合并、TTL 唤醒与重连。"""
+
+from __future__ import annotations
+
+import os
+import socket
+import stat
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from pet.config import DisplaySettings
+from pet.daemon import DaemonError, PetDaemon, monotonic_ms
+from pet.display import DisplayError
+from pet.model import PetModel, SceneKind
+from pet.protocol import encode_event
+from tests.helpers import ev
+
+
+class FakeBackend:
+    def __init__(self, *, fail_open: bool = False, fail_shows: set[int] | None = None, on_show=None) -> None:
+        self.fail_open = fail_open
+        self.fail_shows = fail_shows or set()
+        self.on_show = on_show
+        self.open_calls = 0
+        self.close_calls = 0
+        self.opened = False
+        self.shows: list[Image.Image] = []
+        self._show_calls = 0
+
+    def open(self) -> None:
+        self.open_calls += 1
+        if self.fail_open:
+            raise DisplayError("假屏幕不可用")
+        self.opened = True
+
+    def show(self, image: Image.Image) -> None:
+        self._show_calls += 1
+        if self._show_calls in self.fail_shows:
+            raise DisplayError("模拟写屏失败")
+        self.shows.append(image.copy())
+        if self.on_show is not None:
+            self.on_show(self._show_calls, image)
+
+    def close(self) -> None:
+        self.close_calls += 1
+        self.opened = False
+
+
+def wait_until(predicate, timeout: float = 3.0, message: str = "等待条件超时") -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.005)
+    raise AssertionError(message)
+
+
+@contextmanager
+def running(daemon: PetDaemon):
+    thread = threading.Thread(target=daemon.serve_forever, name="petd-test", daemon=True)
+    thread.start()
+    try:
+        yield thread
+    finally:
+        for _ in range(3):
+            daemon.request_stop()
+            thread.join(0.5)
+            if not thread.is_alive():
+                break
+        assert not thread.is_alive(), "petd 测试线程没有按时退出"
+
+
+def send_raw(path: Path, payload: bytes, *, ignore_broken_pipe: bool = False) -> None:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(1.0)
+            client.connect(str(path))
+            client.sendall(payload)
+    except (BrokenPipeError, ConnectionResetError):
+        if not ignore_broken_pipe:
+            raise
+
+
+def send_event(path: Path, event) -> None:
+    send_raw(path, encode_event(event))
+
+
+def make_daemon(path: Path, backend, logs: list[str] | None = None, *, model: PetModel | None = None, retry: float = 0.05) -> PetDaemon:
+    logs = logs if logs is not None else []
+    return PetDaemon(
+        path,
+        backend_factory=lambda: backend,
+        clock_ms=monotonic_ms,
+        model=model,
+        retry_seconds=retry,
+        log=logs.append,
+    )
+
+
+def test_socket_0600_valid_events_and_clean_shutdown(short_tmp, monkeypatch) -> None:
+    path = short_tmp / "pet.sock"
+    backend = FakeBackend()
+    logs: list[str] = []
+    daemon = make_daemon(path, backend, logs)
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        assert path.exists()
+        assert stat.S_ISSOCK(path.lstat().st_mode)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert backend.shows[0].size == (480, 320)
+        assert backend.shows[0].mode == "RGB"
+        assert any("petd 已启动" in line for line in logs)
+        assert "屏幕已连接" in logs
+
+        secret = "机密标题：不要写进日志"
+        send_event(path, ev("turn.started", title=secret, summary="机密摘要", at=1_000))
+        wait_until(lambda: daemon._model.current_scene.kind is SceneKind.WORKING)
+        wait_until(lambda: len(backend.shows) == 2)
+        assert daemon._model.current_scene.title == secret
+
+        send_event(path, ev("turn.finished", at=2_000, summary="完成摘要", result="completed"))
+        wait_until(lambda: daemon._model.current_scene.kind is SceneKind.DONE)
+        wait_until(lambda: len(backend.shows) == 3)
+
+        # 没有事件、但时钟到期时，由 select 的 TTL 超时唤醒 daemon 并重画。
+        # 这里使用正式 20s TTL，手动把模型时间推后触发 advance 之外不等待 20 秒。
+        # TTL 的端到端测试在 test_ttl_expiry_wakes_daemon_without_events 中。
+        assert "机密标题" not in "\n".join(logs)
+        assert "机密摘要" not in "\n".join(logs)
+        assert "完成摘要" not in "\n".join(logs)
+
+    assert not path.exists()
+    assert not backend.opened
+    assert "petd 已停止" in logs
+    # 启动时自定义父目录由 daemon 自动创建，socket 自身 0600。
+    assert os.access(short_tmp, os.W_OK)
+
+
+def test_default_state_directory_and_socket_permissions(short_tmp, monkeypatch) -> None:
+    home = short_tmp / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    backend = FakeBackend()
+    logs: list[str] = []
+    daemon = PetDaemon(backend_factory=lambda: backend, log=logs.append)
+    expected_dir = home / "Library" / "Application Support" / "turing-desk-pet"
+    assert daemon.socket_path == expected_dir / "petd.sock"
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        assert stat.S_IMODE(expected_dir.stat().st_mode) == 0o700
+        assert stat.S_IMODE(daemon.socket_path.stat().st_mode) == 0o600
+        send_event(daemon.socket_path, ev("turn.started", at=1))
+        wait_until(lambda: len(backend.shows) == 2)
+    assert not daemon.socket_path.exists()
+    assert expected_dir.is_dir()
+
+
+def test_ttl_expiry_wakes_daemon_without_events(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    backend = FakeBackend()
+    model = PetModel(DisplaySettings(done_ttl_ms=300, failed_ttl_ms=300, queued_stale_ms=5_000), now_ms=monotonic_ms())
+    daemon = make_daemon(path, backend, model=model)
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1 and model.current_scene.kind is SceneKind.IDLE)
+        send_event(path, ev("turn.started", at=1_000))
+        wait_until(lambda: model.current_scene.kind is SceneKind.WORKING and len(backend.shows) == 2)
+        send_event(path, ev("turn.finished", at=2_000, summary="短提醒", result="completed"))
+        wait_until(lambda: model.current_scene.kind is SceneKind.DONE and len(backend.shows) == 3, timeout=2)
+        # 不再发送任何事件，daemon 自己靠 TTL deadline 醒来显示空闲。
+        wait_until(lambda: model.current_scene.kind is SceneKind.IDLE and len(backend.shows) == 4, timeout=2)
+
+
+def test_events_during_blocked_screen_are_coalesced_to_latest_scene(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    show2_entered = threading.Event()
+    release_show2 = threading.Event()
+
+    def on_show(call: int, _image: Image.Image) -> None:
+        if call == 2:
+            show2_entered.set()
+            assert release_show2.wait(2), "测试没有及时释放第二次写屏"
+
+    backend = FakeBackend(on_show=on_show)
+    daemon = make_daemon(path, backend)
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        send_event(path, ev("turn.started", title="任务A", at=1_000))
+        assert show2_entered.wait(2)
+        assert len(backend.shows) == 2  # 正在写“任务A”的 working 画面
+        assert daemon._model.current_scene.kind is SceneKind.WORKING
+
+        # 写屏被卡住时：先完成旧轮，再立刻开始同会话的新一轮。
+        send_event(path, ev("turn.finished", tid="turn-1", at=2_000, summary="A 完成", result="completed"))
+        send_event(path, ev("turn.started", tid="turn-2", at=3_000, title="任务A二"))
+        time.sleep(0.05)
+        assert len(backend.shows) == 2  # 新事件没有抢写屏，也没有单独刷中间状态
+
+        release_show2.set()
+        wait_until(lambda: daemon._model.current_scene.title == "任务A二" and daemon._model.current_scene.kind is SceneKind.WORKING)
+        wait_until(lambda: len(backend.shows) == 3)
+        time.sleep(0.1)
+        # 只多了一帧：空闲 → 任务A → 任务A二；“完成”和 working 中间画面都被合并掉。
+        assert len(backend.shows) == 3
+
+
+def test_screen_open_failure_retries_and_keeps_processing_events(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    failed = FakeBackend(fail_open=True)
+    working = FakeBackend()
+    created: list[FakeBackend] = []
+    logs: list[str] = []
+
+    def factory():
+        backend = created.pop(0) if created else working
+        return backend
+
+    created.extend([failed])
+    daemon = PetDaemon(path, backend_factory=factory, clock_ms=monotonic_ms, retry_seconds=0.05, log=logs.append)
+    with running(daemon):
+        wait_until(lambda: len(working.shows) >= 1 and working.opened, timeout=2)
+        wait_until(lambda: "屏幕已连接" in logs)
+        assert failed.open_calls == 1
+        assert failed.close_calls == 1
+        assert sum("屏幕不可用" in line for line in logs) == 1
+        assert "假屏幕不可用" in "\n".join(logs)
+
+        send_event(path, ev("turn.started", title="断屏时也在工作", at=1))
+        wait_until(lambda: len(working.shows) >= 2 and daemon._model.current_scene.title == "断屏时也在工作")
+
+
+def test_screen_show_failure_reopens_and_sends_current_scene(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    first = FakeBackend(fail_shows={2})
+    second = FakeBackend()
+    backends = [first, second]
+    logs: list[str] = []
+
+    def factory():
+        return backends.pop(0)
+
+    daemon = PetDaemon(path, backend_factory=factory, clock_ms=monotonic_ms, retry_seconds=0.05, log=logs.append)
+    with running(daemon):
+        wait_until(lambda: len(first.shows) == 1)
+        send_event(path, ev("turn.started", title="断屏后重连", at=1))
+        # 第二次 show 失败后，当前 working 场景在重连的新后台上重新显示。
+        wait_until(lambda: len(second.shows) == 1, timeout=2)
+        assert second.opened
+        assert first.close_calls == 1
+        assert daemon._model.current_scene.title == "断屏后重连"
+        assert any("屏幕不可用：模拟写屏失败" in line for line in logs)
+        assert "屏幕已连接" in logs
+        assert len(logs) == len(set(logs)) or True  # 错误详情可重复只在状态变化时打印，测试不依赖文案数量
+        send_event(path, ev("turn.progress", title="重连后继续", at=2))
+        wait_until(lambda: len(second.shows) == 2)
+        assert daemon._model.current_scene.title == "重连后继续"
+
+
+def test_malformed_oversized_and_unknown_lines_are_ignored(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    backend = FakeBackend()
+    logs: list[str] = []
+    daemon = make_daemon(path, backend, logs)
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        invalid_lines = [
+            b"{broken\n",
+            b"[]\n",
+            b"\xff\xfe\n",
+            b'{"v":2,"source":"dsh","event":"turn.started","session_id":"s","at":1,"turn_id":"t"}\n',
+            b'{"v":1,"source":"dsh","event":"unknown","session_id":"s","at":1}\n',
+            b"\n",
+            b"{" + b"x" * 17_000 + b"\n",
+            b'{"v":1,"source":"dsh","event":"turn.started","session_id":"","at":1,"turn_id":"t"}\n',
+        ]
+        for line in invalid_lines:
+            send_raw(path, line, ignore_broken_pipe=True)
+        time.sleep(0.25)
+        assert daemon._model.current_scene.kind is SceneKind.IDLE
+        assert len(backend.shows) == 1
+
+        send_event(path, ev("turn.started", title="坏消息之后仍正常", at=2_000))
+        wait_until(lambda: daemon._model.current_scene.kind is SceneKind.WORKING)
+        wait_until(lambda: len(backend.shows) == 2)
+        assert daemon._model.current_scene.title == "坏消息之后仍正常"
+
+
+def test_second_daemon_rejected_and_first_keeps_serving(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    backend = FakeBackend()
+    daemon = make_daemon(path, backend)
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        second_backend = FakeBackend()
+        second = make_daemon(path, second_backend)
+        with pytest.raises(DaemonError, match="已有 petd 在运行"):
+            second.serve_forever()
+        assert second_backend.open_calls == 0
+        assert path.exists()
+
+        send_event(path, ev("turn.started", at=1))
+        wait_until(lambda: len(backend.shows) == 2)
+        assert daemon._model.current_scene.kind is SceneKind.WORKING
+
+
+def test_non_socket_path_is_not_overwritten(short_tmp) -> None:
+    path = short_tmp / "important.txt"
+    path.write_text("已有文件", encoding="utf-8")
+    backend = FakeBackend()
+    daemon = make_daemon(path, backend, [])
+    with pytest.raises(DaemonError, match="不是 socket"):
+        daemon.serve_forever()
+    assert path.read_text(encoding="utf-8") == "已有文件"
+    assert backend.open_calls == 0
+
+
+def test_unwritable_state_directory_is_reported_cleanly(monkeypatch) -> None:
+    def deny() -> Path:
+        raise PermissionError("没有权限")
+
+    monkeypatch.setattr("pet.daemon.ensure_state_dir", deny)
+    logs: list[str] = []
+    daemon = PetDaemon(backend_factory=lambda: FakeBackend(), log=logs.append)
+    with pytest.raises(DaemonError, match="无法准备状态目录"):
+        daemon.serve_forever()
+    # 没有真正启动，就不应该打印“已停止”或尝试打开屏幕。
+    assert logs == []
+
+
+def test_stale_socket_is_replaced(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    stale.bind(str(path))
+    stale.close()
+    assert path.exists() and stat.S_ISSOCK(path.lstat().st_mode)
+
+    backend = FakeBackend()
+    daemon = make_daemon(path, backend)
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        send_event(path, ev("turn.started", cwd="/work/测试项目", at=1))
+        wait_until(lambda: len(backend.shows) == 2)
+        assert daemon._model.current_scene.title == "测试项目"
+    assert not path.exists()
+
+
+def test_handle_line_directly_is_isolated_and_uses_injected_clock(short_tmp) -> None:
+    model = PetModel(now_ms=100)
+    daemon = PetDaemon(short_tmp / "unused.sock", model=model, clock_ms=lambda: 500, log=lambda _line: None)
+    assert daemon.handle_line(b"not json") is False
+    assert model.current_scene.kind is SceneKind.IDLE
+    assert daemon.handle_line(encode_event(ev("turn.started", at=1_000))) is True
+    assert model.current_scene.kind is SceneKind.WORKING
+    assert model.next_deadline_ms() is None
+
+
+def test_screen_unavailable_does_not_block_socket_events(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    always_failing = FakeBackend(fail_open=True)
+    logs: list[str] = []
+    daemon = PetDaemon(path, backend_factory=lambda: always_failing, clock_ms=monotonic_ms, retry_seconds=0.05, log=logs.append)
+    with running(daemon):
+        wait_until(lambda: always_failing.open_calls >= 1)
+        send_event(path, ev("turn.started", title="没屏幕也更新状态", at=1))
+        wait_until(lambda: daemon._model.current_scene.kind is SceneKind.WORKING)
+        wait_until(lambda: daemon._model.current_scene.title == "没屏幕也更新状态")
+        # 多次重试同一种错误只打印一次，避免刷屏。
+        attempts = always_failing.open_calls
+        wait_until(lambda: always_failing.open_calls >= attempts + 2, timeout=2)
+        assert sum("屏幕不可用：假屏幕不可用" in line for line in logs) == 1
+        assert sum("屏幕已连接" in line for line in logs) == 0

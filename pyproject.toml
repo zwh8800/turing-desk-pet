@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "turing-desk-pet"
+version = "0.1.0"
+description = "Turing 3.5 英寸 USB 屏上的 AI 桌宠"
+requires-python = ">=3.12"
+dependencies = [
+  "numpy>=2",
+  "Pillow>=11",
+  "pyusb>=1.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["pet*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]
