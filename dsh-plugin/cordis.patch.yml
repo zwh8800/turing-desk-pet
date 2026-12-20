@@ -1,0 +1,4 @@
+# 把插件的一个 Host 入口加入 DSH profile。
+- insert:
+    - id: turing-desk-pet
+      name: dsh-turing-desk-pet
