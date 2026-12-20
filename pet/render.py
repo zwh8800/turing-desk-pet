@@ -11,6 +11,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont
 
 from .config import SCREEN_HEIGHT, SCREEN_WIDTH
 from .model import Scene, SceneKind
+from .pets import PetAtlas
 from .protocol import plain_text
 
 SCALE = 3
@@ -347,7 +348,27 @@ def _draw_top_bar(p: _Painter, scene: Scene) -> None:
     _draw_badge(p, scene)
 
 
-def _draw_pet(p: _Painter, scene: Scene) -> None:
+def _draw_petdex(p: _Painter, scene: Scene, pet: PetAtlas) -> None:
+    """把 Petdex 图集里的对应状态帧放到左栏，只取一帧，不逐帧播放。"""
+    cx, bottom = 92, 258
+    frame = pet.frame_for(scene.kind)
+    scale = min(150 * SCALE / frame.width, 164 * SCALE / frame.height)
+    width = max(1, round(frame.width * scale))
+    height = max(1, round(frame.height * scale))
+    frame = frame.resize((width, height), Image.Resampling.LANCZOS)
+    shadow = _mix(p.palette.bg_bottom, "#1E293B", 0.18)
+    p.ellipse(cx, bottom - 1, 45, 6, fill=shadow)
+    p.layer.alpha_composite(
+        frame,
+        (round(cx * SCALE - width / 2), round(bottom * SCALE - height)),
+    )
+
+
+def _draw_pet(p: _Painter, scene: Scene, pet: PetAtlas | None = None) -> None:
+    if pet is not None:
+        _draw_petdex(p, scene, pet)
+        return
+
     cx, cy = 102, 192
     palette = p.palette
     orange = "#F4A261"
@@ -605,14 +626,14 @@ def _draw_card(p: _Painter, scene: Scene) -> None:
     p.text(left, y0 + 111, detail, size=13, fill="#9F1239")
 
 
-def render(scene: Scene) -> Image.Image:
+def render(scene: Scene, pet: PetAtlas | None = None) -> Image.Image:
     palette = _PALETTES[scene.kind]
     painter = _Painter(palette)
     accent = _rgb(palette.accent)
     painter.soft_circle(442, 62, 104, palette.accent, 22, 18)
     painter.soft_circle(20, 312, 84, palette.accent, 18, 18)
     _draw_top_bar(painter, scene)
-    _draw_pet(painter, scene)
+    _draw_pet(painter, scene, pet)
     _draw_card(painter, scene)
     background = _gradient(palette)
     foreground = painter.layer.resize((SCREEN_WIDTH, SCREEN_HEIGHT), Image.Resampling.LANCZOS)

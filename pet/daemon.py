@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import errno
 import os
 import selectors
@@ -11,10 +12,11 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .config import (
+    BRIGHTNESS_PERCENT,
     CLIENT_TIMEOUT_SECONDS,
     SCREEN_RETRY_SECONDS,
     SOCKET_MAX_LINE_BYTES,
@@ -23,6 +25,7 @@ from .config import (
 )
 from .display import ScreenBackend, UsbScreen
 from .model import PetModel, Scene
+from .pets import PetAtlas, PetSkinError, load_petdex
 from .protocol import ProtocolError, decode_event
 from .render import render
 
@@ -43,6 +46,7 @@ class PetDaemon:
         backend_factory: Callable[[], ScreenBackend] = UsbScreen,
         clock_ms: Callable[[], int] = monotonic_ms,
         model: PetModel | None = None,
+        pet: PetAtlas | None = None,
         retry_seconds: float = SCREEN_RETRY_SECONDS,
         log: Callable[[str], None] | None = None,
     ) -> None:
@@ -50,6 +54,7 @@ class PetDaemon:
         self._backend_factory = backend_factory
         self._clock_ms = clock_ms
         self._model = model if model is not None else PetModel()
+        self._pet = pet
         self._retry_ms = max(0.0, retry_seconds * 1000)
         self._log_fn = log
         self._stop_requested = False
@@ -294,7 +299,7 @@ class PetDaemon:
                     continue
 
                 try:
-                    image = render(scene)
+                    image = render(scene, self._pet)
                     screen.show(image)
                 except Exception as exc:
                     self._report_unavailable(exc)
@@ -346,8 +351,45 @@ class PetDaemon:
                 self._log("petd 已停止")
 
 
-def main() -> int:
-    daemon = PetDaemon()
+def _brightness_argument(value: str) -> int:
+    try:
+        brightness = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("亮度必须是 0 到 100 的整数") from None
+    if not 0 <= brightness <= 100:
+        raise argparse.ArgumentTypeError("亮度必须在 0 到 100 之间")
+    return brightness
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="petd", description="Turing 桌宠本地 daemon")
+    parser.add_argument(
+        "-b",
+        "--brightness",
+        type=_brightness_argument,
+        default=BRIGHTNESS_PERCENT,
+        metavar="0-100",
+        help=f"屏幕亮度百分比 0–100（默认 {BRIGHTNESS_PERCENT}）",
+    )
+    parser.add_argument(
+        "--pet",
+        metavar="DIR",
+        help="本地 Petdex 素材目录（含 pet.json 与精灵图）；省略时使用内置橘猫",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    pet: PetAtlas | None = None
+    if args.pet is not None:
+        try:
+            pet = load_petdex(args.pet)
+        except PetSkinError as exc:
+            print(f"petd 启动失败：{exc}", file=sys.stderr)
+            return 1
+    daemon = PetDaemon(backend_factory=lambda: UsbScreen(args.brightness), pet=pet)
     try:
         daemon.serve_forever()
     except DaemonError as exc:

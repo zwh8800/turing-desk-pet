@@ -112,7 +112,7 @@ def test_open_sequence_matches_reference_quirks(usb_env) -> None:
     payloads = [payload for _, payload, _ in device.writes]
     assert payloads[0] == bytes([69]) * 6  # HELLO
     assert payloads[1] == bytes([109])  # ScreenOn
-    assert payloads[2] == bytes([110, 127])  # 亮度 50%
+    assert payloads[2] == bytes([110, 0])  # 默认亮度 100%
     orientation = payloads[3]
     assert len(orientation) == 11
     assert orientation == bytes([121, 0, 0, 0, 0, 121, 103, 1, 224, 1, 64])
@@ -230,4 +230,16 @@ def test_open_retry_after_failed_open(usb_env) -> None:
     screen.open()
     assert len(device.writes) == 4
     assert screen._device is device
+    screen.close()
+
+
+@pytest.mark.parametrize(
+    ("percent", "encoded"),
+    [(0, 255), (10, 229), (50, 127), (80, 51), (100, 0), (-5, 255), (150, 0)],
+)
+def test_brightness_maps_percent_to_register_and_clamps(usb_env, percent, encoded) -> None:
+    device, _, _ = usb_env
+    screen = display.UsbScreen(brightness_percent=percent)
+    screen.open()
+    assert device.writes[2][1] == bytes([110, encoded])
     screen.close()

@@ -1,0 +1,275 @@
+"""Petdex 兼容的本地精灵图集：读取 pet.json，按应用状态取一帧。"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Mapping
+
+from PIL import Image, UnidentifiedImageError
+
+from .model import SceneKind
+
+PETDEX_COLUMNS = 8
+PETDEX_FRAME_WIDTH = 192
+PETDEX_FRAME_HEIGHT = 208
+PETDEX_STATES = (
+    "idle",
+    "running-right",
+    "running-left",
+    "waving",
+    "jumping",
+    "failed",
+    "waiting",
+    "running",
+    "review",
+)
+_LEGACY_STATE_SPECS: dict[str, tuple[int, int]] = {
+    name: (row, frame_count)
+    for row, (name, frame_count) in enumerate(
+        zip(
+            PETDEX_STATES,
+            (6, 8, 8, 4, 5, 8, 6, 6, 6),
+            strict=True,
+        )
+    )
+}
+# 屏幕整屏刷新很慢，不逐帧播放；每个应用状态只取最有代表性的一帧。
+_SCENE_FRAMES: dict[SceneKind, tuple[str, int]] = {
+    SceneKind.IDLE: ("idle", 0),
+    SceneKind.WORKING: ("running", 1),
+    SceneKind.WAITING: ("waiting", 0),
+    SceneKind.DONE: ("jumping", 2),
+    SceneKind.FAILED: ("failed", 0),
+}
+
+
+class PetSkinError(ValueError):
+    """素材不可用；消息可直接展示给用户。"""
+
+
+@dataclass(frozen=True, slots=True)
+class PetAtlas:
+    """一个已校验的 Petdex 图集；frame_for() 返回的帧不依赖外部文件。"""
+
+    display_name: str
+    image: Image.Image
+    frame_width: int
+    frame_height: int
+    columns: int
+    rows: int
+    states: Mapping[str, tuple[int, int]]
+    source: Path
+
+    def frame_for(self, kind: SceneKind) -> Image.Image:
+        state, preferred = _SCENE_FRAMES[kind]
+        spec = self.states.get(state)
+        if spec is None:
+            spec = self.states["idle"]
+            preferred = 0
+        row, frame_count = spec
+        column = min(preferred, frame_count - 1)
+        left = column * self.frame_width
+        top = row * self.frame_height
+        return self.image.crop((left, top, left + self.frame_width, top + self.frame_height))
+
+
+def _is_int(value: Any) -> bool:
+    return type(value) is int
+
+
+def _positive_int(value: Any) -> bool:
+    return _is_int(value) and value > 0
+
+
+def _fail(message: str) -> PetSkinError:
+    return PetSkinError(message)
+
+
+def _read_manifest(root: Path) -> dict[str, Any]:
+    manifest_path = root / "pet.json"
+    if not manifest_path.is_file():
+        raise _fail(f"桌宠目录缺少 pet.json：{root}")
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise _fail(f"pet.json 无法读取或不是合法 JSON：{exc}") from exc
+    if not isinstance(raw, dict):
+        raise _fail("pet.json 顶层必须是对象")
+    return raw
+
+
+def _sprite_file(root: Path, manifest: dict[str, Any]) -> Path:
+    base = root.resolve()
+    declared = manifest.get("spritesheetPath")
+    candidates: list[Path] = []
+    if declared is not None:
+        if not isinstance(declared, str) or not declared.strip():
+            raise _fail("pet.json 的 spritesheetPath 必须是非空字符串")
+        if "://" in declared:
+            raise _fail(
+                "spritesheetPath 不能是网络地址：请把 Petdex 的 pet.json 和精灵图一起放到本地目录"
+            )
+        relative = Path(declared)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise _fail(f"spritesheetPath 必须是桌宠目录内的相对路径：{declared}")
+        candidate = (base / relative).resolve()
+        if not candidate.is_relative_to(base):
+            raise _fail(f"spritesheetPath 超出桌宠目录：{declared}")
+        if not candidate.is_file():
+            raise _fail(f"找不到 pet.json 指定的精灵图：{candidate}")
+        candidates.append(candidate)
+
+    for filename in ("spritesheet.webp", "spritesheet.png"):
+        candidate = (base / filename).resolve()
+        if candidate.is_relative_to(base) and candidate.is_file():
+            candidates.append(candidate)
+    if not candidates:
+        raise _fail(f"桌宠目录缺少 spritesheet.webp 或 spritesheet.png：{root}")
+    return candidates[0]
+
+
+def _open_rgba(path: Path) -> Image.Image:
+    try:
+        with Image.open(path) as opened:
+            opened.load()
+            return opened.convert("RGBA")
+    except (OSError, UnidentifiedImageError) as exc:
+        raise _fail(f"精灵图无法读取：{path}（{exc}）") from exc
+
+
+def _legacy_layout(width: int, height: int, version: Any) -> tuple[int, int, int]:
+    if version is None:
+        version = 1
+    if not _is_int(version) or version not in (1, 2):
+        raise _fail("spriteVersionNumber 只能是 1 或 2（省略按 1 处理）")
+
+    detected: int | None = None
+    for rows in (9, 11):
+        canonical_width = PETDEX_COLUMNS * PETDEX_FRAME_WIDTH
+        canonical_height = rows * PETDEX_FRAME_HEIGHT
+        if (
+            width % PETDEX_COLUMNS == 0
+            and height % rows == 0
+            and width * canonical_height == height * canonical_width
+        ):
+            detected = rows
+            break
+    if detected is None:
+        raise _fail(
+            f"精灵图尺寸 {width}×{height} 不是 Petdex 支持的 8×9 或 8×11 网格（或其等比缩放）"
+        )
+    expected = 11 if version == 2 else 9
+    if detected != expected:
+        raise _fail(
+            f"spriteVersionNumber={version} 与精灵图尺寸 {width}×{height} 不匹配"
+            f"（v{version} 应为 8×{expected} 网格）"
+        )
+    return PETDEX_COLUMNS, detected, version
+
+
+def _legacy_atlas(
+    root: Path, manifest: dict[str, Any], image: Image.Image, name: str, sprite: Path
+) -> PetAtlas:
+    columns, rows, _version = _legacy_layout(image.width, image.height, manifest.get("spriteVersionNumber"))
+    frame_width = image.width // columns
+    frame_height = image.height // rows
+    states = MappingProxyType(dict(_LEGACY_STATE_SPECS))
+    return PetAtlas(
+        display_name=name,
+        image=image,
+        frame_width=frame_width,
+        frame_height=frame_height,
+        columns=columns,
+        rows=rows,
+        states=states,
+        source=sprite,
+    )
+
+
+def _v3_atlas(
+    root: Path, manifest: dict[str, Any], image: Image.Image, name: str, sprite: Path
+) -> PetAtlas:
+    atlas = manifest.get("atlas")
+    if not isinstance(atlas, dict):
+        raise _fail("v3 pet.json 缺少 atlas 对象")
+    dimensions: dict[str, int] = {}
+    for field in ("width", "height", "frameWidth", "frameHeight"):
+        value = atlas.get(field)
+        if not _positive_int(value):
+            raise _fail(f"atlas.{field} 必须是正整数")
+        dimensions[field] = value
+    width = dimensions["width"]
+    height = dimensions["height"]
+    frame_width = dimensions["frameWidth"]
+    frame_height = dimensions["frameHeight"]
+    if (image.width, image.height) != (width, height):
+        raise _fail(
+            f"精灵图实际尺寸 {image.width}×{image.height} 与 atlas 声明的 {width}×{height} 不一致"
+        )
+    if width % frame_width != 0 or height % frame_height != 0:
+        raise _fail("atlas 的 width/height 必须能被 frameWidth/frameHeight 整除")
+    columns = width // frame_width
+    rows = height // frame_height
+
+    raw_states = atlas.get("states")
+    if not isinstance(raw_states, dict):
+        raise _fail("atlas.states 必须是对象")
+    states: dict[str, tuple[int, int]] = {}
+    for state_name, spec in raw_states.items():
+        if state_name not in PETDEX_STATES:
+            raise _fail(f"atlas.states 含未知状态：{state_name}")
+        if not isinstance(spec, dict):
+            raise _fail(f"atlas.states.{state_name} 必须是对象")
+        row = spec.get("row")
+        frames = spec.get("frames")
+        if not (_is_int(row) and row >= 0):
+            raise _fail(f"atlas.states.{state_name}.row 必须是非负整数")
+        if not _positive_int(frames):
+            raise _fail(f"atlas.states.{state_name}.frames 必须是正整数")
+        if "frameDurationMs" in spec and not _positive_int(spec["frameDurationMs"]):
+            raise _fail(f"atlas.states.{state_name}.frameDurationMs 必须是正整数")
+        if row >= rows:
+            raise _fail(f"atlas.states.{state_name}.row={row} 超出图集行数 {rows}")
+        if frames > columns:
+            raise _fail(f"atlas.states.{state_name}.frames={frames} 超出图集列数 {columns}")
+        states[state_name] = (row, frames)
+    if "idle" not in states:
+        raise _fail("atlas.states 必须包含 idle 状态")
+
+    return PetAtlas(
+        display_name=name,
+        image=image,
+        frame_width=frame_width,
+        frame_height=frame_height,
+        columns=columns,
+        rows=rows,
+        states=MappingProxyType(states),
+        source=sprite,
+    )
+
+
+def load_petdex(directory: str | Path) -> PetAtlas:
+    """加载本地 Petdex 素材目录（也接受直接指向 pet.json 的路径）。"""
+
+    raw = Path(directory).expanduser()
+    root = raw.parent if raw.is_file() and raw.name == "pet.json" else raw
+    if not root.is_dir():
+        raise _fail(f"桌宠素材目录不存在：{root}")
+    manifest = _read_manifest(root)
+    sprite = _sprite_file(root, manifest)
+    image = _open_rgba(sprite)
+    name = manifest.get("displayName")
+    if not isinstance(name, str) or not name.strip():
+        name = manifest.get("id")
+    if not isinstance(name, str) or not name.strip():
+        name = root.name
+
+    schema_version = manifest.get("schemaVersion")
+    if schema_version is not None and schema_version != 3:
+        raise _fail(f"不支持的 Petdex schemaVersion：{schema_version!r}")
+    if schema_version == 3:
+        return _v3_atlas(root, manifest, image, name, sprite)
+    return _legacy_atlas(root, manifest, image, name, sprite)

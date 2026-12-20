@@ -1,4 +1,4 @@
-"""集中放置第一版固定参数，不做配置界面。"""
+"""集中放置默认参数，不做配置界面；亮度与桌宠素材可由 petd 命令行覆盖。"""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ USB_IN_ENDPOINT = 0x82
 USB_PIXEL_CHUNK_SIZE = 4096
 USB_WRITE_TIMEOUT_MS = 10_000
 USB_HELLO_TIMEOUT_MS = 200
-BRIGHTNESS_PERCENT = 50
+BRIGHTNESS_PERCENT = 100
 
 SOCKET_MAX_LINE_BYTES = 16 * 1024
 CLIENT_TIMEOUT_SECONDS = 0.1
@@ -49,4 +49,3 @@ def ensure_state_dir() -> Path:
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
     return directory
-
