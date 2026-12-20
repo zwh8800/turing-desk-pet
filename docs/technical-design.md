@@ -270,7 +270,7 @@ function observe(requestId, waiting, next) {
 
 #### 配置形式（实现时生成，不手改）
 
-每一项都配置为 `async: true`，让 Codex 不等待我们的适配脚本；command 使用本仓库 venv 解释器和适配入口的绝对路径。示意：
+除 `SessionEnd` 外均配置为 `async: true`，让 Codex 不等待我们的适配脚本；command 使用本仓库 venv 解释器和适配入口的绝对路径。Codex 对 `SessionEnd` 固定同步执行，写 `async: true` 会报 hook 加载警告，所以该项省略 `async`（默认同步）。示意：
 
 ```jsonc
 {
@@ -298,8 +298,8 @@ function observe(requestId, waiting, next) {
 - 入口 `codex-hooks/hook.py` 只用 Python 标准库：读 stdin JSON、取六个事件所需的白名单字段、连 Unix socket 发一行后立即退出；最外层捕获所有异常并返回 0，不打印 stdout/stderr。标题取 `cwd` 最后一级目录名；`tool_name` 截到 128 字符，其余字段按协议上限截断；超长的审批 `request_id` 用稳定 SHA-256 摘要缩短，常规情况仍是 `codex:<session>:<turn>:permission`。不转发 `prompt`、`tool_input`、`last_assistant_message`、`tool_response` 等正文。
 - 安装器 `codex-hooks/install.py` 提供 `install` / `uninstall`，默认读写 `~/.codex/hooks.json`：替换本项目旧条目（按本仓库 `hook.py` 绝对路径识别）、保留其它 hooks 与顶层说明；只在成功解析并合并后原子写回，文件权限 0600；不碰 `config.toml` 的 `notify`。
 - 已新增 15 个测试，覆盖六个事件翻译、敏感字段不泄漏、异常输入静默、长度截断、真实子进程发送一行与 daemon 缺席静默，以及合并安装/幂等/保留已有 hooks/卸载/损坏文件不覆盖；全量 Python 测试共 182 个通过。
-- 2026-12-20 已写入本机 `~/.codex/hooks.json`（六类事件、`async: true`），`config.toml` 校验未变；**等待用户在 Codex 设置 → Hooks 或 CLI `/hooks` 审核信任**。
-- 用临时 `CODEX_HOME` 和 `--dangerously-bypass-hook-trust` 运行内置 `codex-cli 0.179.0-alpha.5.1` 的 `codex exec`，探针确认实际输入里 `UserPromptSubmit`、`PostToolUse`、`Stop`、`SessionEnd` 必备字段与上表一致（`SessionEnd` 无 `turn_id`）。一次性的 `codex exec` 退出时会取消尚未完成的异步 `Stop` hook（`SessionEnd` 始终同步）；同步模式探针可收到 `Stop`。按方案仍保留全部 `async: true`，交互式 CLI 与桌面端的结束提醒待信任后验收。非交互自动拒绝未触发 `PermissionRequest`，人工审批同样待交互式验收。
+- 2026-12-20 已写入本机 `~/.codex/hooks.json`（`SessionEnd` 同步，其余五类事件 `async: true`），`config.toml` 校验未变；**等待用户在 Codex 设置 → Hooks 或 CLI `/hooks` 审核信任**。此前六类全写 `async: true` 时，Codex 提示 `running async SessionEnd hook synchronously`；改为省略 `SessionEnd` 的 `async` 后警告消失。
+- 用临时 `CODEX_HOME` 和 `--dangerously-bypass-hook-trust` 运行内置 `codex-cli 0.179.0-alpha.5.1` 的 `codex exec`，探针确认实际输入里 `UserPromptSubmit`、`PostToolUse`、`Stop`、`SessionEnd` 必备字段与上表一致（`SessionEnd` 无 `turn_id`）。一次性的 `codex exec` 退出时会取消尚未完成的异步 `Stop` hook（`SessionEnd` 始终同步）；同步模式探针可收到 `Stop`。除 `SessionEnd` 外保持 `async: true`，交互式 CLI 与桌面端的结束提醒待信任后验收。非交互自动拒绝未触发 `PermissionRequest`，人工审批同样待交互式验收。
 
 #### 限制与补偿
 
@@ -427,7 +427,7 @@ function observe(requestId, waiting, next) {
 
 ### 8.3 Codex hooks 安装
 
-- 在 `~/.codex/hooks.json` 中合并本项目的六个事件（UserPromptSubmit、PermissionRequest、PostToolUse、Stop、Interrupt、SessionEnd），全部 async；命令用本仓库 `.venv/bin/python` 和 `codex-hooks/hook.py` 的绝对路径。
+- 在 `~/.codex/hooks.json` 中合并本项目的六个事件（UserPromptSubmit、PermissionRequest、PostToolUse、Stop、Interrupt、SessionEnd）；`SessionEnd` 同步，其余五个 `async: true`；命令用本仓库 `.venv/bin/python` 和 `codex-hooks/hook.py` 的绝对路径。
 - 安装：`.venv/bin/python codex-hooks/install.py install`；卸载：`.venv/bin/python codex-hooks/install.py uninstall`。可用 `--hooks-file PATH` 指向其它位置。
 - 安装后用户需在 Codex 的 Hooks 设置或 `/hooks` 里审核信任。未信任时 Codex 不会运行它们；这是预期行为，不能绕过。
 - 保留已有的 hooks 和 config.toml 的 notify；只新增/更新本项目的条目。
@@ -445,7 +445,7 @@ function observe(requestId, waiting, next) {
 ### 9.1 对宿主的保证
 
 - DSH 插件：只读事件；waterfall 监听器恰好调用一次 `next()`、不修改 resolve/reject；所有发送错误吞掉；不在 DSH 主路径上 await socket。
-- Codex hook：`async: true`；stdout/stderr 为空，exit 0；所有错误吞掉；socket 连接超时 ≤ 100 ms；daemon 不在时静默丢弃。
+- Codex hook：`SessionEnd` 固定同步，其余五个 `async: true`；stdout/stderr 为空，exit 0；所有错误吞掉；socket 连接超时 ≤ 100 ms；daemon 不在时静默丢弃。
 - `petd` 崩溃、屏幕拔掉、libusb 缺失都不会导致 DSH/Codex 失败。
 
 ### 9.2 本地数据

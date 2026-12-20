@@ -254,7 +254,10 @@ def test_install_fresh_file_and_idempotent():
         groups = once["hooks"][event]
         assert len(groups) == 1
         entry = groups[0]["hooks"][0]
-        assert entry == {"type": "command", "command": command, "async": True}
+        expected = {"type": "command", "command": command}
+        if event != "SessionEnd":
+            expected["async"] = True
+        assert entry == expected
     assert str(install.HOOK_PATH) in command
     assert str(install.PYTHON_PATH) in command
 

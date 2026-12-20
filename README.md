@@ -114,9 +114,9 @@ npm test       # Node 内置测试运行器，无第三方依赖
 .venv/bin/pytest tests/test_codex_hooks.py
 ```
 
-- 2026-12-20 已安装六类事件：`UserPromptSubmit`、`PermissionRequest`、`PostToolUse`、`Stop`、`Interrupt`、`SessionEnd`，均配置为 `async: true`，命令使用本仓库 `.venv/bin/python` 与 `codex-hooks/hook.py` 的绝对路径。安装器原子写回 0600 文件，不改 `~/.codex/config.toml` 的 `notify`。
+- 2026-12-20 已安装六类事件：`UserPromptSubmit`、`PermissionRequest`、`PostToolUse`、`Stop`、`Interrupt`、`SessionEnd`；`SessionEnd` 同步（不写 `async`），其余五个 `async: true`。命令使用本仓库 `.venv/bin/python` 与 `codex-hooks/hook.py` 的绝对路径。安装器原子写回 0600 文件，不改 `~/.codex/config.toml` 的 `notify`。
 - **下一步由用户在 Codex 的「设置 → Hooks」或 CLI `/hooks` 中审核并信任**；未信任时 Codex 不会运行 hooks，这是预期行为。
-- 已用内置 Codex CLI 在临时 `CODEX_HOME` 做真实输入探针：`UserPromptSubmit`、`PostToolUse`、`Stop`（同步探针）、`SessionEnd` 的字段与适配器一致。注意一次性 `codex exec` 退出时会取消尚未完成的异步 `Stop`，所以按原方案保持全部异步时，`codex exec` 的「本轮结束」提醒可能被 `SessionEnd` 清场替代；交互式 CLI 与桌面端的结束提醒待信任后验收。还需在交互式会话验收人工审批 `PermissionRequest`、`Interrupt` 和等待提示清除时机。
+- 已用内置 Codex CLI 在临时 `CODEX_HOME` 做真实输入探针：`UserPromptSubmit`、`PostToolUse`、`Stop`（同步探针）、`SessionEnd` 的字段与适配器一致。注意一次性 `codex exec` 退出时会取消尚未完成的异步 `Stop`，所以按原方案除 `SessionEnd` 外保持异步时，`codex exec` 的「本轮结束」提醒可能被 `SessionEnd` 清场替代；交互式 CLI 与桌面端的结束提醒待信任后验收。还需在交互式会话验收人工审批 `PermissionRequest`、`Interrupt` 和等待提示清除时机。
 - 实现与验证细节见[技术方案](docs/technical-design.md#52-codex-用户级-hooks)。
 
 ## 状态

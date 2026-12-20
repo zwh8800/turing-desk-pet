@@ -26,6 +26,7 @@ HOOK_EVENTS = (
     "Interrupt",
     "SessionEnd",
 )
+SYNC_HOOK_EVENTS = frozenset({"SessionEnd"})
 
 
 def hook_command() -> str:
@@ -39,16 +40,11 @@ def _is_ours(hook: Any) -> bool:
     return isinstance(command, str) and str(HOOK_PATH) in command
 
 
-def _our_group(command: str) -> dict[str, Any]:
-    return {
-        "hooks": [
-            {
-                "type": "command",
-                "command": command,
-                "async": True,
-            }
-        ]
-    }
+def _our_group(event: str, command: str) -> dict[str, Any]:
+    hook: dict[str, Any] = {"type": "command", "command": command}
+    if event not in SYNC_HOOK_EVENTS:
+        hook["async"] = True
+    return {"hooks": [hook]}
 
 
 def install_into(document: dict[str, Any], command: str) -> dict[str, Any]:
@@ -76,7 +72,7 @@ def install_into(document: dict[str, Any], command: str) -> dict[str, Any]:
                 new_group = copy.deepcopy(group)
                 new_group["hooks"] = kept_hooks
                 kept_groups.append(new_group)
-        kept_groups.append(_our_group(command))
+        kept_groups.append(_our_group(event, command))
         hooks[event] = kept_groups
     return result
 
@@ -160,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "install":
             updated = install_into(document, hook_command())
             write_document(args.hooks_file, updated)
-            print(f"已写入 {args.hooks_file}（六类事件，async=true）。")
+            print(f"已写入 {args.hooks_file}（SessionEnd 同步，其余事件 async=true）。")
             print("请到 Codex 的 设置 → Hooks 或 CLI /hooks 审核并信任；未信任时不会执行。")
         else:
             updated = uninstall_from(document)
