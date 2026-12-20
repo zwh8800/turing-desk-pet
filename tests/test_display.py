@@ -158,6 +158,67 @@ def test_show_sends_header_then_75_pixel_chunks(usb_env) -> None:
     assert device.writes == []
 
 
+def test_show_region_sends_only_the_rectangles_pixels(usb_env) -> None:
+    device, _, sleeps = usb_env
+    screen = display.UsbScreen()
+    screen.open()
+    device.writes.clear()
+    sleeps.clear()
+
+    image = Image.new("RGB", (100, 50), (255, 0, 0))
+    image.putpixel((99, 49), (0, 255, 0))
+    screen.show_region(image, 37, 21)
+
+    # 480 宽的整屏要 75 块；100×50 的桌宠矩形只需 10,000 字节、3 块。
+    assert len(device.writes) == 4
+    endpoint, header, timeout = device.writes[0]
+    assert endpoint == 0x03 and timeout == 10_000
+    assert header == display.bitmap_header(37, 21, 136, 70)
+    assert header[-1] == 197
+    assert sleeps == [0.01]
+
+    chunks = [payload for _, payload, _ in device.writes[1:]]
+    assert [len(chunk) for chunk in chunks] == [4096, 4096, 10000 - 8192]
+    assert b"".join(chunks) == display.rgb565_bytes(image)
+    assert all(ep == 0x03 and t == 10_000 for ep, _, t in device.writes)
+    screen.close()
+
+
+def test_show_region_accepts_bottom_right_corner_and_rejects_bad_bounds(usb_env) -> None:
+    device, _, _ = usb_env
+    screen = display.UsbScreen()
+    with pytest.raises(display.DisplayError, match="屏幕尚未打开"):
+        screen.show_region(Image.new("RGB", (10, 10)), 0, 0)
+
+    screen.open()
+    device.writes.clear()
+    corner = Image.new("RGB", (1, 1), (0, 255, 0))
+    screen.show_region(corner, 479, 319)
+    assert device.writes[0][1] == display.bitmap_header(479, 319, 479, 319)
+    assert device.writes[1][1] == b"\xe0\x07"
+
+    device.writes.clear()
+    invalid = [
+        (Image.new("RGB", (0, 0)), 0, 0, "局部画面尺寸必须为正"),
+        (Image.new("RGB", (10, 10)), -1, 0, "局部画面超出屏幕"),
+        (Image.new("RGB", (10, 10)), 0, -1, "局部画面超出屏幕"),
+        (Image.new("RGB", (10, 10)), 471, 0, "局部画面超出屏幕"),
+        (Image.new("RGB", (10, 10)), 0, 311, "局部画面超出屏幕"),
+    ]
+    for image, x, y, message in invalid:
+        with pytest.raises(display.DisplayError, match=message):
+            screen.show_region(image, x, y)
+    assert device.writes == []
+
+    # 局部刷新没有发 Clear/Reset，也没碰整屏。
+    image = Image.new("RGB", (20, 20))
+    screen.show_region(image, 10, 20)
+    assert len(device.writes) == 2
+    assert device.writes[0][1] == display.bitmap_header(10, 20, 29, 39)
+    assert len(device.writes[1][1]) == 20 * 20 * 2
+    screen.close()
+
+
 def test_read_hello_failure_is_tolerated(usb_env) -> None:
     device, _, _ = usb_env
     device.fail_reads = True

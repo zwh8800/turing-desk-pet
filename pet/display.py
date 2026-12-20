@@ -1,4 +1,4 @@
-"""Turing 3.5 寸 USB 屏驱动；整帧写入是这里唯一的重活。"""
+"""Turing 3.5 寸 USB 屏驱动；支持整帧写入与桌宠局部矩形刷新。"""
 
 from __future__ import annotations
 
@@ -71,6 +71,8 @@ class ScreenBackend(Protocol):
 
     def show(self, image: Image.Image) -> None: ...
 
+    def show_region(self, image: Image.Image, x: int, y: int) -> None: ...
+
     def close(self) -> None: ...
 
 
@@ -139,17 +141,34 @@ class UsbScreen:
         self._command(_CMD_SET_ORIENTATION, bytes(orientation))
         time.sleep(0.1)
 
-    def show(self, image: Image.Image) -> None:
-        if self._device is None:
-            raise DisplayError("屏幕尚未打开")
-        if image.size != (SCREEN_WIDTH, SCREEN_HEIGHT):
-            raise DisplayError(f"屏幕画面尺寸不对：{image.size}")
-        header = bitmap_header(0, 0, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1)
+    def _show_area(self, image: Image.Image, x: int, y: int) -> None:
+        width, height = image.size
+        # 与参考项目 DisplayPILImage 一致：下发子区域的含端点坐标，像素只发该矩形。
+        header = bitmap_header(x, y, x + width - 1, y + height - 1)
         self._command(_CMD_DISPLAY_BITMAP, header)
         time.sleep(0.01)
         data = rgb565_bytes(image)
         for offset in range(0, len(data), USB_PIXEL_CHUNK_SIZE):
             self._write(data[offset : offset + USB_PIXEL_CHUNK_SIZE])
+
+    def show(self, image: Image.Image) -> None:
+        if self._device is None:
+            raise DisplayError("屏幕尚未打开")
+        if image.size != (SCREEN_WIDTH, SCREEN_HEIGHT):
+            raise DisplayError(f"屏幕画面尺寸不对：{image.size}")
+        self._show_area(image, 0, 0)
+
+    def show_region(self, image: Image.Image, x: int, y: int) -> None:
+        """只把 image 写入屏幕上的 (x, y)；不改变矩形以外的像素。"""
+
+        if self._device is None:
+            raise DisplayError("屏幕尚未打开")
+        width, height = image.size
+        if width <= 0 or height <= 0:
+            raise DisplayError("局部画面尺寸必须为正")
+        if x < 0 or y < 0 or x + width > SCREEN_WIDTH or y + height > SCREEN_HEIGHT:
+            raise DisplayError(f"局部画面超出屏幕：({x}, {y}) {width}×{height}")
+        self._show_area(image, x, y)
 
     def close(self) -> None:
         device, self._device = self._device, None

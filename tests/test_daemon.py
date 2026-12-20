@@ -17,20 +17,35 @@ from pet.config import DisplaySettings
 from pet.daemon import DaemonError, PetDaemon, monotonic_ms
 from pet.display import DisplayError
 from pet.model import PetModel, SceneKind
+from pet.pets import PetAtlas
 from pet.protocol import encode_event
+from pet.render import pet_region, render
 from tests.helpers import ev
 
 
 class FakeBackend:
-    def __init__(self, *, fail_open: bool = False, fail_shows: set[int] | None = None, on_show=None) -> None:
+    def __init__(
+        self,
+        *,
+        fail_open: bool = False,
+        fail_shows: set[int] | None = None,
+        fail_regions: set[int] | None = None,
+        on_show=None,
+        on_region=None,
+    ) -> None:
         self.fail_open = fail_open
         self.fail_shows = fail_shows or set()
+        self.fail_regions = fail_regions or set()
         self.on_show = on_show
+        self.on_region = on_region
         self.open_calls = 0
         self.close_calls = 0
         self.opened = False
         self.shows: list[Image.Image] = []
+        self.regions: list[tuple[Image.Image, int, int]] = []
+        self.history: list[tuple[str, int]] = []
         self._show_calls = 0
+        self._region_calls = 0
 
     def open(self) -> None:
         self.open_calls += 1
@@ -45,6 +60,16 @@ class FakeBackend:
         self.shows.append(image.copy())
         if self.on_show is not None:
             self.on_show(self._show_calls, image)
+        self.history.append(("show", self._show_calls))
+
+    def show_region(self, image: Image.Image, x: int, y: int) -> None:
+        self._region_calls += 1
+        if self._region_calls in self.fail_regions:
+            raise DisplayError("模拟局部写屏失败")
+        self.regions.append((image.copy(), x, y))
+        self.history.append(("region", self._region_calls))
+        if self.on_region is not None:
+            self.on_region(self._region_calls, image, x, y)
 
     def close(self) -> None:
         self.close_calls += 1
@@ -90,7 +115,16 @@ def send_event(path: Path, event) -> None:
     send_raw(path, encode_event(event))
 
 
-def make_daemon(path: Path, backend, logs: list[str] | None = None, *, model: PetModel | None = None, retry: float = 0.05) -> PetDaemon:
+def make_daemon(
+    path: Path,
+    backend,
+    logs: list[str] | None = None,
+    *,
+    model: PetModel | None = None,
+    retry: float = 0.05,
+    animation: int = 60_000,
+    pet=None,
+) -> PetDaemon:
     logs = logs if logs is not None else []
     return PetDaemon(
         path,
@@ -98,6 +132,8 @@ def make_daemon(path: Path, backend, logs: list[str] | None = None, *, model: Pe
         clock_ms=monotonic_ms,
         model=model,
         retry_seconds=retry,
+        animation_interval_ms=animation,
+        pet=pet,
         log=logs.append,
     )
 
@@ -147,7 +183,7 @@ def test_default_state_directory_and_socket_permissions(short_tmp, monkeypatch) 
     monkeypatch.setenv("HOME", str(home))
     backend = FakeBackend()
     logs: list[str] = []
-    daemon = PetDaemon(backend_factory=lambda: backend, log=logs.append)
+    daemon = PetDaemon(backend_factory=lambda: backend, animation_interval_ms=60_000, log=logs.append)
     expected_dir = home / "Library" / "Application Support" / "turing-desk-pet"
     assert daemon.socket_path == expected_dir / "petd.sock"
     with running(daemon):
@@ -220,7 +256,14 @@ def test_screen_open_failure_retries_and_keeps_processing_events(short_tmp) -> N
         return backend
 
     created.extend([failed])
-    daemon = PetDaemon(path, backend_factory=factory, clock_ms=monotonic_ms, retry_seconds=0.05, log=logs.append)
+    daemon = PetDaemon(
+        path,
+        backend_factory=factory,
+        clock_ms=monotonic_ms,
+        retry_seconds=0.05,
+        animation_interval_ms=60_000,
+        log=logs.append,
+    )
     with running(daemon):
         wait_until(lambda: len(working.shows) >= 1 and working.opened, timeout=2)
         wait_until(lambda: "屏幕已连接" in logs)
@@ -243,7 +286,14 @@ def test_screen_show_failure_reopens_and_sends_current_scene(short_tmp) -> None:
     def factory():
         return backends.pop(0)
 
-    daemon = PetDaemon(path, backend_factory=factory, clock_ms=monotonic_ms, retry_seconds=0.05, log=logs.append)
+    daemon = PetDaemon(
+        path,
+        backend_factory=factory,
+        clock_ms=monotonic_ms,
+        retry_seconds=0.05,
+        animation_interval_ms=60_000,
+        log=logs.append,
+    )
     with running(daemon):
         wait_until(lambda: len(first.shows) == 1)
         send_event(path, ev("turn.started", title="断屏后重连", at=1))
@@ -363,7 +413,14 @@ def test_screen_unavailable_does_not_block_socket_events(short_tmp) -> None:
     path = short_tmp / "pet.sock"
     always_failing = FakeBackend(fail_open=True)
     logs: list[str] = []
-    daemon = PetDaemon(path, backend_factory=lambda: always_failing, clock_ms=monotonic_ms, retry_seconds=0.05, log=logs.append)
+    daemon = PetDaemon(
+        path,
+        backend_factory=lambda: always_failing,
+        clock_ms=monotonic_ms,
+        retry_seconds=0.05,
+        animation_interval_ms=60_000,
+        log=logs.append,
+    )
     with running(daemon):
         wait_until(lambda: always_failing.open_calls >= 1)
         send_event(path, ev("turn.started", title="没屏幕也更新状态", at=1))
@@ -374,3 +431,123 @@ def test_screen_unavailable_does_not_block_socket_events(short_tmp) -> None:
         wait_until(lambda: always_failing.open_calls >= attempts + 2, timeout=2)
         assert sum("屏幕不可用：假屏幕不可用" in line for line in logs) == 1
         assert sum("屏幕已连接" in line for line in logs) == 0
+
+
+def test_same_scene_animates_only_pet_region_without_full_refresh(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    backend = FakeBackend()
+    daemon = make_daemon(path, backend, animation=40)
+    region = pet_region(None)
+    left, top, right, bottom = region
+    assert region == (33, 63, 210, 274)
+    region_size = (right - left, bottom - top)
+
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        wait_until(lambda: len(backend.regions) >= 3)
+        initial = daemon._model.current_scene
+
+        # 同一个场景里连播多帧，只有启动时的一次整屏 show。
+        assert len(backend.shows) == 1
+        for tick, (patch, x, y) in enumerate(backend.regions[:3], start=1):
+            assert (x, y) == (left, top)
+            assert patch.size == region_size
+            assert patch.mode == "RGB"
+            assert len(patch.tobytes()) < len(backend.shows[0].tobytes())
+            expected = render(initial, None, tick).crop(region)
+            assert patch.tobytes() == expected.tobytes()
+
+        # 进入工作态：整屏重绘一次，随后从第 1 帧重新开始局部动画。
+        send_event(path, ev("turn.started", title="开始处理", at=1_100))
+        wait_until(lambda: len(backend.shows) == 2)
+        started = daemon._model.current_scene
+        assert started.kind is SceneKind.WORKING
+        assert started.title == "开始处理"
+        assert backend.shows[1].tobytes() == render(started, None, 0).tobytes()
+
+        # 同一状态下标题变了也要整屏重绘；之后重新从第 1 帧开始局部动画。
+        send_event(path, ev("turn.progress", title="标题变化也要重绘卡片", at=2_000))
+        wait_until(lambda: len(backend.shows) == 3)
+        updated = daemon._model.current_scene
+        assert updated.kind is SceneKind.WORKING
+        assert updated.title == "标题变化也要重绘卡片"
+        assert backend.shows[2].tobytes() == render(updated, None, 0).tobytes()
+
+        show3_position = next(
+            index
+            for index, (kind, call) in enumerate(backend.history)
+            if kind == "show" and call == 3
+        )
+        wait_until(
+            lambda: sum(
+                1
+                for index, (kind, _call) in enumerate(backend.history)
+                if kind == "region" and index > show3_position
+            )
+            >= 3
+        )
+        region_calls = [
+            call
+            for index, (kind, call) in enumerate(backend.history)
+            if kind == "region" and index > show3_position
+        ]
+        for tick, call in enumerate(region_calls[:3], start=1):
+            patch, x, y = backend.regions[call - 1]
+            assert (x, y) == (left, top)
+            assert patch.tobytes() == render(updated, None, tick).crop(region).tobytes()
+
+
+def test_single_frame_pet_does_not_keep_refreshing(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    # 极小图集只用来验证“单帧不轮播”的分支；不涉及真实美术。
+    atlas = PetAtlas(
+        "static",
+        Image.new("RGBA", (64, 72), (255, 160, 80, 255)),
+        8,
+        8,
+        8,
+        9,
+        {"idle": (0, 1)},
+        Path("static"),
+    )
+    backend = FakeBackend()
+    daemon = make_daemon(path, backend, animation=20, pet=atlas)
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        time.sleep(0.12)
+        assert len(backend.shows) == 1
+        assert backend.regions == []
+        assert daemon._model.current_scene.kind is SceneKind.IDLE
+
+
+def test_partial_refresh_failure_reopens_with_full_redraw(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    first = FakeBackend(fail_regions={1})
+    second = FakeBackend()
+    backends = [first, second]
+    logs: list[str] = []
+
+    def factory():
+        return backends.pop(0)
+
+    daemon = PetDaemon(
+        path,
+        backend_factory=factory,
+        clock_ms=monotonic_ms,
+        retry_seconds=0.05,
+        animation_interval_ms=30,
+        log=logs.append,
+    )
+    with running(daemon):
+        wait_until(lambda: len(first.shows) == 1)
+        wait_until(lambda: second.opened and len(second.shows) == 1)
+        assert first.close_calls == 1
+        wait_until(lambda: len(second.regions) >= 2)
+        # 断屏重连先整屏恢复，然后继续只刷桌宠局部。
+        assert len(second.shows) == 1
+        left, top, right, bottom = pet_region(None)
+        patch, x, y = second.regions[0]
+        assert (x, y) == (left, top)
+        assert patch.size == (right - left, bottom - top)
+        assert any("模拟局部写屏失败" in line for line in logs)
+        assert "屏幕已连接" in logs

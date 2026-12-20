@@ -18,6 +18,7 @@ from pathlib import Path
 from .config import (
     BRIGHTNESS_PERCENT,
     CLIENT_TIMEOUT_SECONDS,
+    PET_ANIMATION_INTERVAL_MS,
     SCREEN_RETRY_SECONDS,
     SOCKET_MAX_LINE_BYTES,
     default_socket_path,
@@ -27,7 +28,7 @@ from .display import ScreenBackend, UsbScreen
 from .model import PetModel, Scene
 from .pets import PetAtlas, PetSkinError, load_petdex
 from .protocol import ProtocolError, decode_event
-from .render import render
+from .render import animation_frame_count, pet_region, render
 
 
 def monotonic_ms() -> int:
@@ -48,6 +49,7 @@ class PetDaemon:
         model: PetModel | None = None,
         pet: PetAtlas | None = None,
         retry_seconds: float = SCREEN_RETRY_SECONDS,
+        animation_interval_ms: int = PET_ANIMATION_INTERVAL_MS,
         log: Callable[[str], None] | None = None,
     ) -> None:
         self.socket_path = Path(socket_path) if socket_path is not None else default_socket_path()
@@ -56,6 +58,7 @@ class PetDaemon:
         self._model = model if model is not None else PetModel()
         self._pet = pet
         self._retry_ms = max(0.0, retry_seconds * 1000)
+        self._animation_interval_ms = max(1, animation_interval_ms)
         self._log_fn = log
         self._stop_requested = False
         self._socket_created = False
@@ -214,19 +217,34 @@ class PetDaemon:
                 return
 
     def _wait_seconds(
-        self, *, now_ms: int, scene: Scene, last_displayed: Scene | None, screen_present: bool, next_attempt_ms: int
+        self,
+        *,
+        now_ms: int,
+        scene: Scene,
+        last_displayed: Scene | None,
+        screen_present: bool,
+        next_attempt_ms: int,
+        next_frame_ms: int | None = None,
     ) -> float | None:
         waits: list[int] = []
         if not screen_present:
             waits.append(next_attempt_ms - now_ms)
         elif scene != last_displayed:
             return 0.0
+        elif next_frame_ms is not None:
+            waits.append(next_frame_ms - now_ms)
         deadline = self._model.next_deadline_ms()
         if deadline is not None:
             waits.append(deadline - now_ms)
         if not waits:
             return None
         return max(0, min(waits)) / 1000
+
+    def _next_frame_deadline(self, base_ms: int, now_ms: int) -> int:
+        deadline = base_ms + self._animation_interval_ms
+        if deadline <= now_ms:
+            deadline = now_ms + self._animation_interval_ms
+        return deadline
 
     def _open_screen(self):
         backend = None
@@ -263,6 +281,8 @@ class PetDaemon:
         screen = None
         last_displayed: Scene | None = None
         next_attempt_ms = 0
+        tick = 0
+        next_frame_ms: int | None = None
         try:
             while not self._stop_requested:
                 now_ms = self._clock_ms()
@@ -273,6 +293,7 @@ class PetDaemon:
                     last_displayed=last_displayed,
                     screen_present=screen is not None,
                     next_attempt_ms=next_attempt_ms,
+                    next_frame_ms=next_frame_ms,
                 )
                 for key, _ in selector.select(timeout):
                     if key.data == "wake":
@@ -292,26 +313,53 @@ class PetDaemon:
                     if screen is None:
                         next_attempt_ms = self._clock_ms() + self._retry_ms
                         last_displayed = None
+                        tick = 0
+                        next_frame_ms = None
                         continue
                     newly_connected = True
                     last_displayed = None
-                elif scene == last_displayed:
+                    tick = 0
+                    next_frame_ms = None
+
+                full = scene != last_displayed
+                if not full and (next_frame_ms is None or now_ms < next_frame_ms):
                     continue
+                target_tick = 0 if full else tick + 1
 
                 try:
-                    image = render(scene, self._pet)
-                    screen.show(image)
+                    if full:
+                        # 状态、文案、素材或背景变化：整屏重绘一次。
+                        screen.show(render(scene, self._pet, 0))
+                    else:
+                        # 同一场景的 1 fps 动画：只传输桌宠可能变化的矩形。
+                        image = render(scene, self._pet, target_tick)
+                        left, top, right, bottom = pet_region(self._pet)
+                        screen.show_region(image.crop((left, top, right, bottom)), left, top)
                 except Exception as exc:
                     self._report_unavailable(exc)
                     self._close_screen(screen)
                     screen = None
                     last_displayed = None
                     next_attempt_ms = self._clock_ms() + self._retry_ms
+                    tick = 0
+                    next_frame_ms = None
                     continue
-                last_displayed = scene
-                if newly_connected:
-                    self._last_screen_error = None
-                    self._log("屏幕已连接")
+                if full:
+                    last_displayed = scene
+                    tick = 0
+                    if animation_frame_count(scene, self._pet) > 1:
+                        # 整屏写入本身可能耗时数秒；写完后重新计时，避免立刻追赶一帧。
+                        now_ms = self._clock_ms()
+                        next_frame_ms = self._next_frame_deadline(now_ms, now_ms)
+                    else:
+                        next_frame_ms = None
+                    if newly_connected:
+                        self._last_screen_error = None
+                        self._log("屏幕已连接")
+                else:
+                    tick = target_tick
+                    assert next_frame_ms is not None
+                    next_frame_ms = self._next_frame_deadline(next_frame_ms, self._clock_ms())
         finally:
             self._wake_write = None
             if screen is not None:

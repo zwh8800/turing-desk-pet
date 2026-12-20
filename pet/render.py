@@ -1,4 +1,4 @@
-"""把纯数据场景渲染成 480×320 的静态桌宠画面。"""
+"""把纯数据场景渲染成 480×320 画面；同一场景可按帧相位只更新桌宠区域。"""
 
 from __future__ import annotations
 
@@ -16,6 +16,13 @@ from .protocol import plain_text
 
 SCALE = 3
 _SIZE = (SCREEN_WIDTH * SCALE, SCREEN_HEIGHT * SCALE)
+BUILTIN_ANIMATION_FRAMES = 4
+# 桌宠动画的半开脏矩形 (left, top, right, bottom)；覆盖该素材所有状态、所有帧的位移。
+# 值由 tests/ 的全帧差分检查约束；只包含桌宠，不含顶栏、卡片与渐变底。
+_PET_REGION_BUILTIN = (33, 63, 210, 274)
+# 图集帧缩放到约 150×164 后贴到 (92, 258)；阴影椭圆到 y=263，另留 2px
+# 给整层 3× 缩小回 1× 时的 Lanczos 邻域扩散，避免边界像素残留旧帧。
+_PET_REGION_PETDEX = (12, 90, 172, 264)
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,10 +355,10 @@ def _draw_top_bar(p: _Painter, scene: Scene) -> None:
     _draw_badge(p, scene)
 
 
-def _draw_petdex(p: _Painter, scene: Scene, pet: PetAtlas) -> None:
-    """把 Petdex 图集里的对应状态帧放到左栏，只取一帧，不逐帧播放。"""
+def _draw_petdex(p: _Painter, scene: Scene, pet: PetAtlas, tick: int) -> None:
+    """把 Petdex 图集里的对应状态帧放到左栏，按 tick 在该状态的帧间循环。"""
     cx, bottom = 92, 258
-    frame = pet.frame_for(scene.kind)
+    frame = pet.frame_for(scene.kind, tick)
     scale = min(150 * SCALE / frame.width, 164 * SCALE / frame.height)
     width = max(1, round(frame.width * scale))
     height = max(1, round(frame.height * scale))
@@ -364,12 +371,24 @@ def _draw_petdex(p: _Painter, scene: Scene, pet: PetAtlas) -> None:
     )
 
 
-def _draw_pet(p: _Painter, scene: Scene, pet: PetAtlas | None = None) -> None:
+def _draw_pet(p: _Painter, scene: Scene, pet: PetAtlas | None = None, tick: int = 0) -> None:
     if pet is not None:
-        _draw_petdex(p, scene, pet)
+        _draw_petdex(p, scene, pet, tick)
         return
 
     cx, cy = 102, 192
+    kind = scene.kind
+    phase = tick % BUILTIN_ANIMATION_FRAMES
+    if kind == SceneKind.IDLE:
+        cy += (0, -1, 0, 1)[phase]
+    elif kind == SceneKind.WORKING:
+        cy += (0, 1, 0, 1)[phase]
+    elif kind == SceneKind.WAITING:
+        cx += (0, 1, 0, -1)[phase]
+    elif kind == SceneKind.DONE:
+        cy += (0, -4, -1, 0)[phase]
+    else:  # FAILED
+        cx += (0, -1, 0, 1)[phase]
     palette = p.palette
     orange = "#F4A261"
     orange_dark = "#C97B2E"
@@ -410,7 +429,6 @@ def _draw_pet(p: _Painter, scene: Scene, pet: PetAtlas | None = None) -> None:
     p.line([(cx + 44, cy - 4), (cx + 62, cy - 9)], fill=whisker, width=1.5)
     p.line([(cx + 44, cy + 4), (cx + 62, cy + 7)], fill=whisker, width=1.5)
 
-    kind = scene.kind
     if kind == SceneKind.IDLE:
         p.line(
             [(cx + x, cy + y) for x, y in _sample_quad((-25, -10), (-18, -15), (-11, -10))],
@@ -462,9 +480,10 @@ def _draw_pet(p: _Painter, scene: Scene, pet: PetAtlas | None = None) -> None:
         # 笔记本电脑
         p.rounded(cx - 40, cy + 12, cx + 40, cy + 56, 5, fill="#334155")
         p.rounded(cx - 33, cy + 18, cx + 33, cy + 50, 3, fill="#BAE6FD")
-        p.line([(cx - 24, cy + 28), (cx - 4, cy + 28)], fill="#0369A1", width=2)
-        p.line([(cx - 24, cy + 35), (cx + 6, cy + 35)], fill="#0369A1", width=2)
-        p.line([(cx - 24, cy + 42), (cx - 10, cy + 42)], fill="#0369A1", width=2)
+        typing = (0, 6, 12, 6)[phase]
+        p.line([(cx - 24, cy + 28), (cx - 4 + typing, cy + 28)], fill="#0369A1", width=2)
+        p.line([(cx - 24, cy + 35), (cx + 6 + typing, cy + 35)], fill="#0369A1", width=2)
+        p.line([(cx - 24, cy + 42), (cx - 10 + typing // 2, cy + 42)], fill="#0369A1", width=2)
         p.rounded(cx - 48, cy + 54, cx + 48, cy + 64, 4, fill="#94A3B8")
         return
 
@@ -626,14 +645,26 @@ def _draw_card(p: _Painter, scene: Scene) -> None:
     p.text(left, y0 + 111, detail, size=13, fill="#9F1239")
 
 
-def render(scene: Scene, pet: PetAtlas | None = None) -> Image.Image:
+def animation_frame_count(scene: Scene, pet: PetAtlas | None = None) -> int:
+    """当前场景每秒轮播的帧数；没有多帧素材时仍是完整的一帧。"""
+
+    return pet.frame_count(scene.kind) if pet is not None else BUILTIN_ANIMATION_FRAMES
+
+
+def pet_region(pet: PetAtlas | None = None) -> tuple[int, int, int, int]:
+    """同场景动画时只需写入桌宠所在半开矩形 (left, top, right, bottom)。"""
+
+    return _PET_REGION_PETDEX if pet is not None else _PET_REGION_BUILTIN
+
+
+def render(scene: Scene, pet: PetAtlas | None = None, tick: int = 0) -> Image.Image:
     palette = _PALETTES[scene.kind]
     painter = _Painter(palette)
     accent = _rgb(palette.accent)
     painter.soft_circle(442, 62, 104, palette.accent, 22, 18)
     painter.soft_circle(20, 312, 84, palette.accent, 18, 18)
     _draw_top_bar(painter, scene)
-    _draw_pet(painter, scene, pet)
+    _draw_pet(painter, scene, pet, tick)
     _draw_card(painter, scene)
     background = _gradient(palette)
     foreground = painter.layer.resize((SCREEN_WIDTH, SCREEN_HEIGHT), Image.Resampling.LANCZOS)

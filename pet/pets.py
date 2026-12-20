@@ -1,4 +1,4 @@
-"""Petdex 兼容的本地精灵图集：读取 pet.json，按应用状态取一帧。"""
+"""Petdex 兼容的本地精灵图集：读取 pet.json，按应用状态取帧或循环播放。"""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ _LEGACY_STATE_SPECS: dict[str, tuple[int, int]] = {
         )
     )
 }
-# 屏幕整屏刷新很慢，不逐帧播放；每个应用状态只取最有代表性的一帧。
+# 每个应用状态对应一个动画；空闲时按需取有代表性的一帧作静态预览。
 _SCENE_FRAMES: dict[SceneKind, tuple[str, int]] = {
     SceneKind.IDLE: ("idle", 0),
     SceneKind.WORKING: ("running", 1),
@@ -52,7 +52,7 @@ class PetSkinError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class PetAtlas:
-    """一个已校验的 Petdex 图集；frame_for() 返回的帧不依赖外部文件。"""
+    """一个已校验的 Petdex 图集；返回的帧不依赖外部文件。"""
 
     display_name: str
     image: Image.Image
@@ -63,17 +63,33 @@ class PetAtlas:
     states: Mapping[str, tuple[int, int]]
     source: Path
 
-    def frame_for(self, kind: SceneKind) -> Image.Image:
+    def _kind_spec(self, kind: SceneKind) -> tuple[int, int, int]:
         state, preferred = _SCENE_FRAMES[kind]
         spec = self.states.get(state)
         if spec is None:
             spec = self.states["idle"]
             preferred = 0
         row, frame_count = spec
-        column = min(preferred, frame_count - 1)
+        return row, frame_count, preferred
+
+    def frame_count(self, kind: SceneKind) -> int:
+        """该应用状态可循环播放的帧数；缺失状态按 idle 回退。"""
+
+        return self._kind_spec(kind)[1]
+
+    def frame_for(self, kind: SceneKind, frame_index: int | None = None) -> Image.Image:
+        """取一帧；省略索引时返回该状态的代表帧，给定索引则按帧数循环。"""
+
+        row, frame_count, preferred = self._kind_spec(kind)
+        column = min(preferred, frame_count - 1) if frame_index is None else frame_index % frame_count
         left = column * self.frame_width
         top = row * self.frame_height
         return self.image.crop((left, top, left + self.frame_width, top + self.frame_height))
+
+    def frames_for(self, kind: SceneKind) -> tuple[Image.Image, ...]:
+        """按图集列顺序返回该应用状态的全部帧。"""
+
+        return tuple(self.frame_for(kind, index) for index in range(self.frame_count(kind)))
 
 
 def _is_int(value: Any) -> bool:

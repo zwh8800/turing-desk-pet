@@ -10,7 +10,7 @@ from PIL import Image
 
 from pet.model import Scene, SceneKind
 from pet.pets import PetAtlas, PetSkinError, load_petdex
-from pet.render import render
+from pet.render import animation_frame_count, pet_region, render
 
 
 def cell_color(row: int, column: int) -> tuple[int, int, int, int]:
@@ -331,3 +331,98 @@ def test_rendered_pet_uses_full_left_panel_size(tmp_path) -> None:
     counts = {color: count for count, color in left_panel.getcolors(maxcolors=100000)}
     # idle 的第一帧是合成图里的纯色 (10, 30, 60)；正确的 150×164 缩放后有两万多个像素。
     assert counts.get((10, 30, 60), 0) > 18000
+
+
+def test_legacy_atlas_frames_cycle_but_default_frame_stays_static(tmp_path) -> None:
+    atlas = load_petdex(make_legacy_pack(tmp_path / "v1-anim"))
+    idle_frames = atlas.frames_for(SceneKind.IDLE)
+
+    assert atlas.frame_count(SceneKind.IDLE) == 6
+    assert len(idle_frames) == 6
+    assert [frame.getpixel((7, 9)) for frame in idle_frames[:3]] == [
+        cell_color(0, 0),
+        cell_color(0, 1),
+        cell_color(0, 2),
+    ]
+    # 没有显式传帧索引时仍是静态代表帧，保留旧的预览行为。
+    assert atlas.frame_for(SceneKind.IDLE).tobytes() == idle_frames[0].tobytes()
+    assert atlas.frame_for(SceneKind.IDLE, 1).tobytes() == idle_frames[1].tobytes()
+    assert atlas.frame_for(SceneKind.IDLE, 7).tobytes() == idle_frames[1].tobytes()
+    working_frames = atlas.frames_for(SceneKind.WORKING)
+    assert len(working_frames) == 6
+    assert atlas.frame_for(SceneKind.WORKING).tobytes() == working_frames[1].tobytes()
+    assert atlas.frame_for(SceneKind.WORKING).tobytes() != working_frames[0].tobytes()
+
+
+def test_v3_frames_respect_declared_counts_and_fallback_to_all_idle_frames(tmp_path) -> None:
+    states = {
+        "idle": {"row": 0, "frames": 3, "frameDurationMs": 120},
+        "running": {"row": 1, "frames": 3},
+        "waiting": {"row": 2, "frames": 2},
+    }
+    atlas = load_petdex(
+        make_v3_pack(tmp_path / "v3-frames", states=states, width=576, height=624)
+    )
+
+    assert atlas.frame_count(SceneKind.IDLE) == 3
+    assert [frame.getpixel((4, 4)) for frame in atlas.frames_for(SceneKind.IDLE)] == [
+        cell_color(0, 0),
+        cell_color(0, 1),
+        cell_color(0, 2),
+    ]
+    assert atlas.frame_count(SceneKind.WAITING) == 2
+    assert atlas.frame_for(SceneKind.WAITING, 3).getpixel((4, 4)) == cell_color(2, 1)
+    # 缺失状态不只是第一帧静态兜底，轮播时也使用 idle 的整组帧。
+    assert atlas.frame_count(SceneKind.DONE) == 3
+    assert [frame.tobytes() for frame in atlas.frames_for(SceneKind.DONE)] == [
+        frame.tobytes() for frame in atlas.frames_for(SceneKind.IDLE)
+    ]
+    assert atlas.frame_for(SceneKind.DONE).getpixel((4, 4)) == cell_color(0, 0)
+    assert atlas.frame_for(SceneKind.DONE, 1).getpixel((4, 4)) == cell_color(0, 1)
+
+
+def test_builtin_cat_ticks_only_modify_pixels_inside_pet_region() -> None:
+    region = pet_region(None)
+    assert region == (33, 63, 210, 274)
+    left, top, right, bottom = region
+    outside = [
+        (0, 0, 480, top),
+        (0, bottom, 480, 320),
+        (0, top, left, bottom),
+        (right, top, 480, bottom),
+    ]
+
+    for kind in SceneKind:
+        scene = Scene(kind=kind)
+        base = render(scene)
+        changed = False
+        for tick in range(1, 5):
+            animated = render(scene, tick=tick)
+            changed = changed or animated.crop(region).tobytes() != base.crop(region).tobytes()
+            for box in outside:
+                assert animated.crop(box).tobytes() == base.crop(box).tobytes(), (kind, tick, box)
+        assert changed, kind
+        assert render(scene, tick=4).tobytes() == base.tobytes(), kind
+    assert animation_frame_count(Scene(kind=SceneKind.IDLE), None) == 4
+
+
+def test_petdex_ticks_cycle_frames_and_stay_inside_the_pet_region(tmp_path) -> None:
+    atlas = load_petdex(make_legacy_pack(tmp_path / "v1-region"))
+    region = pet_region(atlas)
+    assert region == (12, 90, 172, 264)
+    scene = Scene(kind=SceneKind.IDLE)
+    first = render(scene, atlas, 0)
+    second = render(scene, atlas, 1)
+    left, top, right, bottom = region
+    outside = [
+        (0, 0, 480, top),
+        (0, bottom, 480, 320),
+        (0, top, left, bottom),
+        (right, top, 480, bottom),
+    ]
+    assert first.crop(region).tobytes() != second.crop(region).tobytes()
+    for box in outside:
+        assert first.crop(box).tobytes() == second.crop(box).tobytes()
+    assert render(scene, atlas, 6).tobytes() == first.tobytes()
+    assert animation_frame_count(scene, atlas) == 6
+    assert animation_frame_count(Scene(kind=SceneKind.DONE), atlas) == 5
