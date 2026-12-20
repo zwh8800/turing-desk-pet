@@ -362,7 +362,7 @@ function observe(requestId, waiting, next) {
 
 - 依赖：`pyusb` + `libusb`（`brew install libusb`）、`Pillow`、`numpy`。
 - 设备：`usb.core.find(idVendor=0x1A86, idProduct=0x5722)`；`claim_interface(1)`；macOS 上不做需要 root 的 `detach_kernel_driver`。
-- 初始化：`HELLO`（6 字节，读 6 字节响应，超时 200 ms；官方屏通常不响应）→ `ScreenOn` → `SetBrightness`（默认 100%，值 `255 - percent × 2.55`，向下取整）→ 等 0.1 s → 11 字节方向包（`buf[5]=CMD_SET_ORIENTATION`，`buf[6]=103`，宽高 480×320）→ 等 0.1 s。
+- 初始化：`HELLO`（6 字节，读 6 字节响应，超时 200 ms；官方屏通常不响应）→ `ScreenOn`（6 字节命令包，`[0,0,0,0,0,109]`）→ `SetBrightness`（6 字节命令包，亮度值放在首字节的 x 坐标字段：`[value>>2, (value&3)<<6, 0, 0, 0, 110]`；默认 100%，`value = 255 - percent × 2.55` 向下取整，即 0 最亮、255 最暗）→ 等 0.1 s → 11 字节方向包（`buf[5]=CMD_SET_ORIENTATION`，`buf[6]=103`，宽高 480×320）→ 等 0.1 s。
 - 亮度默认由 `pet/config.py` 的 `BRIGHTNESS_PERCENT = 100` 决定，可用 `-b/--brightness 0-100` 覆盖。参数只接受 0–100 的整数；越界或非整数在启动时拒绝。驱动层同样把传入值限制在 0–100。
 - 显示整帧：6 字节 `CMD_DISPLAY_BITMAP` 命令包（x=0,y=0,ex=479,ey=319，单独一次 USB transfer）→ 等 10 ms → RGB565 小端像素数据按 4096 字节分块写（每块一次 transfer）。480 像素宽使每行是 64 字节 USB 包的整数倍，不会出现跨包半像素。
 - 不调用 `Clear`、不发 `Reset`。这两个在 480×320 横屏的调试中会造成清屏/方向重置/把命令误当像素数据的问题（详细来由见 simple-turing-3.5 的实验记录）。

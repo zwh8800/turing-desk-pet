@@ -69,6 +69,8 @@ def usb_env(monkeypatch):
 def test_bitmap_header_reference_and_coordinates() -> None:
     assert display.bitmap_header(0, 0, 479, 319).hex() == "0000077d3fc5"
     assert display.bitmap_header(10, 20, 300, 239) == bytes([2, 129, 68, 176, 239, 197])
+    assert display.command_packet(0, 0, 0, 0, 109) == bytes([0, 0, 0, 0, 0, 109])
+    assert display.command_packet(255, 0, 0, 0, 110) == bytes([63, 192, 0, 0, 0, 110])
     # 最后一个字节固定是 0xC5（197）。
     for coords in [(0, 0, 0, 0), (1, 7, 63, 15), (8, 16, 64, 256), (479, 319, 479, 319)]:
         assert display.bitmap_header(*coords)[-1] == 197
@@ -111,8 +113,8 @@ def test_open_sequence_matches_reference_quirks(usb_env) -> None:
 
     payloads = [payload for _, payload, _ in device.writes]
     assert payloads[0] == bytes([69]) * 6  # HELLO
-    assert payloads[1] == bytes([109])  # ScreenOn
-    assert payloads[2] == bytes([110, 0])  # 默认亮度 100%
+    assert payloads[1] == bytes([0, 0, 0, 0, 0, 109])  # ScreenOn：6 字节命令包
+    assert payloads[2] == bytes([0, 0, 0, 0, 0, 110])  # 默认亮度 100%，亮度值 0 放在 x 坐标
     orientation = payloads[3]
     assert len(orientation) == 11
     assert orientation == bytes([121, 0, 0, 0, 0, 121, 103, 1, 224, 1, 64])
@@ -223,7 +225,7 @@ def test_open_retry_after_failed_open(usb_env) -> None:
     device, _, _ = usb_env
     screen = display.UsbScreen(brightness_percent=80)
     screen.open()
-    assert device.writes[2][1] == bytes([110, int(255 - 80 * 2.55)])
+    assert device.writes[2][1] == display.command_packet(int(255 - 80 * 2.55), 0, 0, 0, 110)
     screen.close()
 
     device.writes.clear()
@@ -241,5 +243,6 @@ def test_brightness_maps_percent_to_register_and_clamps(usb_env, percent, encode
     device, _, _ = usb_env
     screen = display.UsbScreen(brightness_percent=percent)
     screen.open()
-    assert device.writes[2][1] == bytes([110, encoded])
+    # 协议是 6 字节命令包，亮度值在 x 坐标：亮度 0 = 硬件值 255，亮度 100 = 硬件值 0。
+    assert device.writes[2][1] == display.command_packet(encoded, 0, 0, 0, 110)
     screen.close()

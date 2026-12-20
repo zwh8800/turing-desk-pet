@@ -31,8 +31,8 @@ _CMD_SET_ORIENTATION = 121
 _CMD_DISPLAY_BITMAP = 197
 
 
-def bitmap_header(x: int, y: int, ex: int, ey: int) -> bytes:
-    """6 字节位图命令：起止坐标都用含端点坐标。"""
+def command_packet(x: int, y: int, ex: int, ey: int, cmd: int) -> bytes:
+    """6 字节命令包：坐标打包在前，命令 ID 固定在最后。"""
 
     return bytes(
         [
@@ -41,9 +41,15 @@ def bitmap_header(x: int, y: int, ex: int, ey: int) -> bytes:
             ((y & 15) << 4) + (ex >> 6),
             ((ex & 63) << 2) + (ey >> 8),
             ey & 255,
-            _CMD_DISPLAY_BITMAP,
+            cmd,
         ]
     )
+
+
+def bitmap_header(x: int, y: int, ex: int, ey: int) -> bytes:
+    """6 字节位图命令：起止坐标都用含端点坐标。"""
+
+    return command_packet(x, y, ex, ey, _CMD_DISPLAY_BITMAP)
 
 
 def rgb565_bytes(image: Image.Image) -> bytes:
@@ -117,8 +123,12 @@ class UsbScreen:
         except usb.core.USBError:
             # 官方屏通常不回应 HELLO。
             pass
-        self._command(_CMD_SCREEN_ON)
-        self._command(_CMD_SET_BRIGHTNESS, bytes([_CMD_SET_BRIGHTNESS, int(255 - self._brightness * 2.55)]))
+        self._command(_CMD_SCREEN_ON, command_packet(0, 0, 0, 0, _CMD_SCREEN_ON))
+        brightness = int(255 - self._brightness * 2.55)
+        self._command(
+            _CMD_SET_BRIGHTNESS,
+            command_packet(brightness, 0, 0, 0, _CMD_SET_BRIGHTNESS),
+        )
         time.sleep(0.1)
         orientation = bytearray(11)
         orientation[0] = _CMD_SET_ORIENTATION
