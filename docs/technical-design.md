@@ -51,7 +51,7 @@
 | --- | --- | --- |
 | 屏幕 | Turing Smart Screen / UsbMonitor 3.5"，VID:PID `1a86:5722`，interface 1，bulk OUT `0x03`，像素包 64 字节 | 直接走 USB bulk；不用 macOS 串口路径 |
 | 屏幕方向 | 需要 `ScreenOn`；方向命令 11 字节，`buf[6]=103` 为反向横屏（方向值 3） | 初始化必须包含 `ScreenOn` 并设置方向；像素格式和方向一起验证 |
-| 刷新速度 | 整屏 480×320 RGB565 为 307,200 字节，实测一张图约 2–3 秒（含初始化和传输） | 不能按 token 刷新，不能做高帧率动画；只在状态变化时渲染，合并连续变化 |
+| 刷新速度 | 整屏 480×320 RGB565 为 307,200 字节，本机实测约 1.9 秒；只发桌宠局部矩形后实测约 0.45 秒（内置橘猫约占 24% 像素，Petdex 约占 18%） | 不能按 token 刷新，也不能做高帧率动画；场景/文案变化才整屏重绘，同场景每秒只刷桌宠局部 |
 | 屏幕 pitfalls | 横屏后调用 `Clear` 会把方向重置；发 `Reset` 可能被当作像素数据；每条命令要单独 USB transfer | 不调用 `Clear` / `Reset`；沿用已经跑通的驱动顺序与分块 |
 | DSH 扩展 | Host 插件能拿到运行中的事件：`session/event`、`approval/request`、`user-questions/request` 等 | DSH 侧用 Host 插件，不解析日志文件 |
 | DSH 结束事件 | `session/event` 的 `turn/end` 带 `TurnEndReason`：`completed` / `aborted` / `blocked` / `error` / `max-tokens` / `interrupted` / `forked` | 完成、失败、中断能区分；只处理顶层会话 |
@@ -94,7 +94,7 @@ turing-desk-pet/
 ### 3.2 为什么是一个独立的 daemon
 
 - USB 屏只能有一个写者：DSH 和 Codex 是不同进程，状态必须汇总到同一处才不会抢屏。
-- 写一帧要 2–3 秒。不能在 DSH 插件或 Codex hook 里直接写屏，否则会拖住宿主的 UI/回合。
+- 写一整屏要 2–3 秒。不能在 DSH 插件或 Codex hook 里直接写屏，否则会拖住宿主的 UI/回合。
 - 优先级、合并、TTL、去重属于同一套展示策略，只放在 `petd`；适配器只做「宿主事件 → 统一事件」的翻译。
 
 ### 3.3 数据流
@@ -103,7 +103,7 @@ turing-desk-pet/
 2. Codex 触发 hook → 短命适配进程翻译成统一事件 → 写到同一个 Unix socket → exit 0。
 3. `petd` 从 socket 读取事件，校验后交给状态模型。
 4. 状态模型生成「每会话状态」和「待展示提醒队列」。
-5. 展示策略选出当前画面；只有画面变化时才渲染并写屏。
+5. 展示策略选出当前画面；场景/文案变化才整屏渲染并写屏，同场景桌宠每秒只刷局部矩形。
 6. `petd` 唯一地驱动 USB 屏。
 
 所有进程都是当前用户权限，运行在本机。
@@ -349,9 +349,10 @@ function observe(requestId, waiting, next) {
 
 ### 6.5 什么时候渲染
 
-- `petd` 进程只有一个写屏者。它把 USB 初始化/写帧放在主循环的「需要时」路径上：先把 socket 里已有的事件全部读完、合并成最新状态，再计算当前画面；画面（scene + 文案）变化时才生成图像并发送整帧。
+- `petd` 进程只有一个写屏者。它把 USB 初始化/写帧放在主循环的「需要时」路径上：先把 socket 里已有的事件全部读完、合并成最新状态；场景（状态、文案、素材等）变化时生成整帧并发送，随后从当前动画组第 0 帧开始计时。
 - 写屏期间新到的事件留在 Unix socket 的内核缓冲里，写完下一轮一起处理；不会出现两个帧交错写屏。事件量很小（每个 turn 几次到几十次），不需要持久队列。
-- 画面没变不重发。没有连续动画：v1 的宠物状态都是静态场景图，不按 token 更新，也不做需要高频刷新的眨眼/行走动画（整屏写一次要 2–3 秒）。Petdex 多帧素材也只取每个状态的代表帧，不逐帧播放。以后要做局部动画，需要先支持局部刷新并重新评估带宽，不在 v1 范围。
+- 同场景不整屏重发。当前宠物在该状态有多帧时，按 `PET_ANIMATION_INTERVAL_MS = 1000` 每秒推进一步，只发送桌宠矩形：内置橘猫 4 帧、177×211 像素；Petdex 按声明或网格帧数循环、矩形 160×176 像素（含阴影和缩小边距）。单帧素材不轮播。1 fps 是节奏上限，不按 token 刷新，也不做更高频动画。
+- 场景变化优先于动画：等待下一帧期间新标题/状态到达就立即整屏重绘，并从新场景第 0 帧重新计时；整屏写完后按完成时间重新起算 1 秒，不追赶错过的帧。局部写入失败按屏幕异常处理：关闭、按间隔重试，重连后先整屏恢复。
 - 启动：打开屏幕并初始化后，先发当前画面（无会话时是空闲场景）；屏幕没插或打开失败时 daemon 不退出，按固定间隔重试，期间状态照常更新，屏幕恢复后发送最新画面。
 
 ## 7. 屏幕驱动与渲染
@@ -364,13 +365,13 @@ function observe(requestId, waiting, next) {
 - 设备：`usb.core.find(idVendor=0x1A86, idProduct=0x5722)`；`claim_interface(1)`；macOS 上不做需要 root 的 `detach_kernel_driver`。
 - 初始化：`HELLO`（6 字节，读 6 字节响应，超时 200 ms；官方屏通常不响应）→ `ScreenOn`（6 字节命令包，`[0,0,0,0,0,109]`）→ `SetBrightness`（6 字节命令包，亮度值放在首字节的 x 坐标字段：`[value>>2, (value&3)<<6, 0, 0, 0, 110]`；默认 100%，`value = 255 - percent × 2.55` 向下取整，即 0 最亮、255 最暗）→ 等 0.1 s → 11 字节方向包（`buf[5]=CMD_SET_ORIENTATION`，`buf[6]=103`，宽高 480×320）→ 等 0.1 s。
 - 亮度默认由 `pet/config.py` 的 `BRIGHTNESS_PERCENT = 100` 决定，可用 `-b/--brightness 0-100` 覆盖。参数只接受 0–100 的整数；越界或非整数在启动时拒绝。驱动层同样把传入值限制在 0–100。
-- 显示整帧：6 字节 `CMD_DISPLAY_BITMAP` 命令包（x=0,y=0,ex=479,ey=319，单独一次 USB transfer）→ 等 10 ms → RGB565 小端像素数据按 4096 字节分块写（每块一次 transfer）。480 像素宽使每行是 64 字节 USB 包的整数倍，不会出现跨包半像素。
+- 整屏与局部刷新共用 `CMD_DISPLAY_BITMAP`：6 字节命令包写矩形坐标（整帧 x=0,y=0,ex=479,ey=319；局部为桌宠矩形的左上/右下，单独一次 USB transfer）→ 等 10 ms → RGB565 小端像素数据按 4096 字节分块写（每块一次 transfer）。局部像素只含该矩形，不含屏幕其余部分。参考完整项目 `library/lcd/lcd_comm_rev_a.py:178-219` 的 `DisplayPILImage` 矩形坐标用法；480 像素宽整帧的每行是 64 字节 USB 包的整数倍，不会出现跨包半像素。
 - 不调用 `Clear`、不发 `Reset`。这两个在 480×320 横屏的调试中会造成清屏/方向重置/把命令误当像素数据的问题（详细来由见 simple-turing-3.5 的实验记录）。
 - 每个命令单独一次 `write`；`write` 超时先设 10 秒。错误处理：`USBError` / 设备消失时释放接口、关闭设备，回到「屏幕不可用」状态并间隔重试，不崩溃。
 - 屏幕仅由 `petd` 打开；开发时手动跑 `simple-turing-3.5/main.py` 要在 `petd` 停止时进行。
 - 旧的自用 LaunchAgent `com.turing.screen.off` 与本项目无关，不复用也不修改。
 
-`pet` 内部把屏幕封装成一个很小的驱动对象（连接/初始化/显示一张 PIL 图像/释放）；无硬件测试使用假驱动输出 PNG。
+`pet` 内部把屏幕封装成一个很小的驱动对象（连接/初始化/整屏显示/局部矩形显示/释放）；无硬件测试使用假驱动输出 PNG。
 
 ### 7.2 渲染与界面
 
@@ -386,11 +387,11 @@ function observe(requestId, waiting, next) {
   - **完成**：绿色勾；来源、会话标题、「已完成」（DSH completed）或「已结束」（Codex / 中性 result）。
   - **失败**：红色「出错了」；来源、标题、简短 error code/摘要（不超过一行，超出省略）。
 - 文本截断：标题最多约 18 个全角字符、摘要最多约 22 个，超出用省略号；去掉换行；不因为标题过长改变布局。渲染结果纯文本绘制，不解析 HTML/Markdown。
-- 配色与角色造型先做成可替换的静态素材（`assets/`）。默认是内置橘猫；也可以启动时用 `--pet DIR` 指定一份本地 Petdex 素材，不改代码即可换宠物。技术方案只要求五个场景和布局，不要用动画或视频来增加刷新负担。
+- 配色与角色造型做成可替换素材（`assets/`）。默认是内置橘猫；也可以启动时用 `--pet DIR` 指定一份本地 Petdex 素材，不改代码即可换宠物。动画统一为 1 fps 且只更新桌宠矩形，不做按 token 或更高频的动画。
 - Petdex 素材加载规则（`pet/pets.py`）：
   - 支持旧版 `pet.json`（无 `schemaVersion`；`spriteVersionNumber` 省略按 1）：8 列网格，v1 为 8×9 行、v2 为 8×11 行，单帧 192×208，整张图等比缩放。`spritesheetPath` 缺省时在 `spritesheet.webp` / `spritesheet.png` 中查找。
   - 支持 `schemaVersion: 3` 的 `atlas`：校验声明尺寸、单帧尺寸、行列整除、状态名、`row`、`frames` 和可选 `frameDurationMs`；必须声明 `idle`，状态可以只声明一部分。其它 v3 扩展字段忽略。
-  - 五个场景只取静态代表帧：空闲→`idle` 第 1 帧，工作中→`running` 第 2 帧（不足则最后一帧），等你处理→`waiting` 第 1 帧，完成→`jumping` 第 3 帧，失败→`failed` 第 1 帧。素材没声明某个状态时回退到 `idle` 第 1 帧。不播放帧序列、不按帧计时。
+  - `frame_for(kind)` 不传索引时仍返回静态代表帧（空闲→`idle` 第 1 帧，工作中→`running` 第 2 帧，等你处理→`waiting` 第 1 帧，完成→`jumping` 第 3 帧，失败→`failed` 第 1 帧），供单帧预览。daemon 动画从每组第 0 帧开始按 1 fps 循环：空闲→`idle`、工作中→`running`、等你处理→`waiting`、完成→`jumping`、失败→`failed`；帧索引按该组帧数取模，`frameDurationMs` 目前只校验不使用，单帧组不轮播。缺失状态时整组回退到 `idle` 帧序列。
   - 素材必须是本地目录内的相对路径，拒绝网络 URL、绝对路径和目录逃逸；校验失败时 `petd` 打印中文原因并返回 1，不启动 daemon。`petd` 本身不下载素材；需要 Petdex 素材时由用户自行用官方 CLI 安装到本地（例如 `~/.codex/pets/<slug>/`）再传给 `--pet`。第三方素材不随本仓库分发，使用前确认授权。
 - 场景对象（纯数据）→ 渲染器 → 480×320 PIL Image → RGB565 小端 → 屏幕。纯数据场景可被测试直接断言；渲染器可在无硬件时把图存成 PNG 做快照测试。
 
@@ -454,7 +455,8 @@ function observe(requestId, waiting, next) {
 | --- | --- | --- |
 | 状态机单测 | 纯函数 reducer + 注入 clock；用合成事件 | 优先级、去重、乱序 old-turn 忽略、TTL、排队、Codex pending 清理都有测试 |
 | 渲染快照 | 无硬件驱动保存 480×320 PNG | 五个场景（空闲/工作中/等你/完成/失败）和长标题截断符合布局；没有文字溢出 |
-| 素材加载 | 合成 Petdex v1/v2/v3 图集与错误清单，真实样例五态目检 | 尺寸、版本、状态、路径校验正确；缺失状态回退 idle；只取静态代表帧，不逐帧播放 |
+| 素材加载 | 合成 Petdex v1/v2/v3 图集与错误清单，真实样例五态目检 | 尺寸、版本、状态、路径校验正确；缺失状态整组回退 idle 帧序列；按声明/网格帧数循环 |
+| 动画与局部刷新 | reducer/渲染/driver 单测；真实 USB 屏逐秒发送内置橘猫局部帧 | 内置橘猫与 Petdex 的逐帧差分只在桌宠矩形内；场景变化整屏并从第 0 帧重计；单帧素材不刷新；局部约 0.45 秒、整屏约 1.9 秒；局部失败重连后整屏恢复 |
 | 协议测试 | 用本机假客户端往 socket 写 JSON Lines | 畸形/超长/未知事件被忽略；事件按预期驱动状态 |
 | 驱动冒烟 | 真机跑测试图 + 屏幕能显示 | 方向、颜色、分块正确；无花屏 |
 | DSH 集成 | 真实 DSH 会话：普通回合、失败、审批、提问 | 屏幕状态正确；审批/回答结果不被插件改变；等待在回答后清除；自动审批不弹等待（或确认 grace 需调整） |
@@ -468,7 +470,7 @@ function observe(requestId, waiting, next) {
 
 只立方案阶段，以下按顺序逐阶段做，每阶段结束先报告并等确认再进入下一阶段：
 
-1. **`petd` + 屏幕**：协议/状态 reducer/展示策略/渲染器/驱动 + 假事件 CLI 与测试；真机显示五个静态场景。
+1. **`petd` + 屏幕**：协议/状态 reducer/展示策略/渲染器/驱动 + 假事件 CLI 与测试；真机显示五个场景，追加支持亮度、Petdex 素材与 1 fps 桌宠局部刷新。
 2. **DSH 插件**：监听、翻译、标题、waterfall 旁路；真实会话验收。
 3. **Codex hooks**：适配脚本、`hooks.json` 合并与信任说明；CLI/桌面验收。
 4. **常驻与安装**：LaunchAgent、安装/卸载文档；从干净环境走一遍安装流程。
@@ -477,7 +479,7 @@ function observe(requestId, waiting, next) {
 
 第一版按下面的默认值实现，之后仍可按需要调整：
 
-- 宠物形象/画风：默认使用内置橘猫静态素材；可用 `--pet DIR` 加载本地 Petdex v1/v2/v3 图集，每个状态只取一张代表帧。
+- 宠物形象/画风：默认使用内置橘猫；可用 `--pet DIR` 加载本地 Petdex v1/v2/v3 图集。桌宠动画每秒 1 帧，场景变化立即整屏重绘，其余时间只刷新桌宠矩形；单帧素材保持静止。
 - 完成提醒展示 20 秒，失败提醒 30 秒；等待不会自动消失。
 - 只显示顶层会话，子代理不单独提醒；多个并行任务显示数量，不轮流翻页。
 - 只做这块 480×320 横屏；亮度默认 100%，可用 `-b/--brightness 0-100` 配置。
@@ -488,4 +490,5 @@ function observe(requestId, waiting, next) {
 - Codex hooks 输入/输出 schema：<https://raw.githubusercontent.com/openai/codex/main/codex-rs/hooks/src/schema.rs>
 - DSH 0.3.0-rc.2 运行中实例的 Host 事件契约（本机 2026-12-20 用 `cordis_inspect` 核对）
 - 屏幕驱动来源：本机 `turing-smart-screen-python/simple-turing-3.5/main.py`（基于上游 PR #1138 的 USB bulk 思路，<https://github.com/mathoudebine/turing-smart-screen-python/pull/1138>；原 issue：<https://github.com/mathoudebine/turing-smart-screen-python/issues/7#issuecomment-7003732361>）
+- 局部刷新参考：本机 `turing-smart-screen-python/library/lcd/lcd_comm_rev_a.py:178-219` 的 `DisplayPILImage`（同一 `DISPLAY_BITMAP` 命令的子矩形坐标）。
 - Petdex 格式与样例：<https://github.com/crafter-station/petdex>（本机参考 commit `917ede6`；项目站点 <https://petdex.dev/>）

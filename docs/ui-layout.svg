@@ -300,8 +300,8 @@
   <text x="400" y="950" class="sans" font-size="12" fill="#475569">· 等待超过 1 个：卡片内「还有 N 个等待」；其它状态显示会话数量</text>
   <text x="400" y="973" class="sans" font-size="12" fill="#475569">· 优先级：等待 &gt; 失败 &gt; 完成 &gt; 工作中 &gt; 空闲；等待不会被新提醒挤掉</text>
   <text x="400" y="996" class="sans" font-size="12" fill="#475569">· 停留：完成约 20 s、失败约 30 s（仅展示时计时）；排队超 10 min 丢弃</text>
-  <text x="400" y="1019" class="sans" font-size="12" fill="#475569">· 刷新：只有画面变化才整帧写屏（480×320 RGB565，约 2–3 秒）</text>
-  <text x="400" y="1042" class="sans" font-size="12" fill="#475569">· 造型和配色是可替换素材；v1 不做高频动画，不按 token 刷新</text>
+  <text x="400" y="1019" class="sans" font-size="12" fill="#475569">· 刷新：场景变化才整屏（约 2–3 秒）；同场景桌宠 1 fps 局部刷新（约 0.45 秒）</text>
+  <text x="400" y="1042" class="sans" font-size="12" fill="#475569">· 造型和配色是可替换素材；不做高频动画，不按 token 刷新</text>
 
   <!-- 页脚 -->
   <text x="40" y="1104" class="sans" font-size="12" fill="#94a3b8">布局草图 · 非最终视觉 · 2026-12-20</text>

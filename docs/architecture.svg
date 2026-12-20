@@ -122,14 +122,14 @@
   <text x="734" y="457" class="sans ink bold" font-size="15">USB 驱动 · 唯一写者</text>
   <text x="734" y="478" class="sans" font-size="12.5" fill="#475569">HELLO → ScreenOn → 方向 103 → RGB565</text>
 
-  <text x="722" y="526" class="sans muted small">先读完所有待处理事件，再决定是否写屏；</text>
-  <text x="722" y="544" class="sans muted small">写屏期间新事件留在 socket，下一轮一起处理。</text>
-  <text x="722" y="564" class="sans muted small">只有画面变化才发一整帧。</text>
+  <text x="722" y="526" class="sans muted small">先读完待处理事件；场景/文案变化才整屏。</text>
+  <text x="722" y="544" class="sans muted small">同场景每秒只刷一次桌宠局部矩形；</text>
+  <text x="722" y="564" class="sans muted small">写屏期间的新事件留到下一轮接手。</text>
 
   <!-- 箭头：petd → 屏幕 -->
   <path d="M1030,464 L1054,464 L1054,335 L1072,335" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>
-  <text x="1046" y="378" text-anchor="end" class="sans muted small">整帧 RGB565</text>
-  <text x="1046" y="396" text-anchor="end" class="sans muted small">约 2–3 秒</text>
+  <text x="1046" y="378" text-anchor="end" class="sans muted small">场景变：整帧约 2–3 秒</text>
+  <text x="1046" y="396" text-anchor="end" class="sans muted small">同场景：局部约 0.45 秒</text>
 
   <!-- ========== 屏幕 ========== -->
   <rect x="1076" y="272" width="176" height="126" rx="12" fill="#1e293b" filter="url(#shadow)"/>
@@ -149,7 +149,7 @@
   <text x="1164" y="425" text-anchor="middle" class="sans ink bold" font-size="14">Turing 3.5″</text>
   <text x="1164" y="443" text-anchor="middle" class="sans muted small">480×320 · 反向横屏</text>
   <text x="1164" y="466" text-anchor="middle" class="sans muted small">不按 token 刷新</text>
-  <text x="1164" y="483" text-anchor="middle" class="sans muted small">不做高帧率动画</text>
+  <text x="1164" y="483" text-anchor="middle" class="sans muted small">桌宠 1 fps 局部刷新</text>
 
   <!-- 底部规则线与注脚 -->
   <line x1="40" y1="618" x2="1240" y2="618" stroke="#d6d2c6" stroke-width="1"/>
