@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1060" height="1130" viewBox="0 0 1060 1130" role="img" aria-labelledby="uiTitle uiDesc">
   <title id="uiTitle">Turing 桌宠 · 屏幕布局草图</title>
-  <desc id="uiDesc">480×320 屏幕的五个场景布局：等你处理、工作中、已完成、出错了、空闲。左侧宠物，右侧状态卡，顶栏右侧为来源标记。</desc>
+  <desc id="uiDesc">480×320 屏幕的五个场景布局：等你处理、工作中、已完成、出错了、空闲。左侧宠物，右侧状态卡，顶栏包含品牌、日期时间、天气和来源标记。</desc>
   <defs>
     <style>
       .sans { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
@@ -41,6 +41,23 @@
       <circle cx="22.5" cy="21" r="1.3" fill="#fbbf24"/>
       <circle cx="34" cy="21" r="1.3" fill="#fbbf24"/>
       <text x="40" y="29" class="sans" font-size="12.5" font-weight="700" fill="#475569" letter-spacing="0.3">Turing 桌宠</text>
+    </g>
+
+    <!-- 通用顶栏中段：日期、星期、时间、天气（方案 A） -->
+    <g id="header">
+      <text x="128" y="29" class="sans" font-size="12.5" fill="#64748b">12月21日 周一</text>
+      <text x="224" y="29" class="sans" font-size="13" font-weight="700" fill="#0f766e">01:25</text>
+      <line x1="275" y1="14" x2="275" y2="34" stroke="#cbd5e1"/>
+      <circle cx="291" cy="25" r="4.5" fill="#f59e0b"/>
+      <g stroke="#f59e0b" stroke-width="1.4" stroke-linecap="round">
+        <line x1="291" y1="16.5" x2="291" y2="14.8"/>
+        <line x1="291" y1="35.2" x2="291" y2="33.5"/>
+        <line x1="282.5" y1="25" x2="280.8" y2="25"/>
+        <line x1="301.2" y1="25" x2="299.5" y2="25"/>
+        <line x1="285" y1="19" x2="283.8" y2="17.8"/>
+        <line x1="298.2" y1="32.2" x2="297" y2="31"/>
+      </g>
+      <text x="307" y="29" class="sans" font-size="12.5" fill="#475569">晴 -7°</text>
     </g>
 
     <!-- 宠物身体（原点在宠物中心） -->
@@ -111,7 +128,7 @@
 
   <!-- 页头 -->
   <text x="40" y="48" class="sans" font-size="28" font-weight="700" fill="#1e293b">屏幕布局草图 · 480×320</text>
-  <text x="40" y="76" class="sans" font-size="13.5" fill="#64748b">左侧宠物 · 右侧状态卡 · 顶栏右侧来源标记 · 状态改变才刷屏（非最终视觉）</text>
+  <text x="40" y="76" class="sans" font-size="13.5" fill="#64748b">左侧宠物 · 右侧状态卡 · 顶栏中段为日期时间与天气（方案 A）· 非最终视觉</text>
 
   <!-- ================= 01 · 等你处理 ================= -->
   <text x="40" y="108" class="sans" font-size="13" font-weight="700" fill="#92400e">01 · 等你处理</text>
@@ -121,6 +138,7 @@
     <circle cx="440" cy="70" r="96" fill="#f59e0b" opacity="0.08"/>
     <circle cx="60" cy="300" r="70" fill="#fb923c" opacity="0.06"/>
     <use href="#brand"/>
+    <use href="#header"/>
     <line x1="0" y1="48" x2="480" y2="48" stroke="#92400e" stroke-opacity="0.10"/>
 
     <!-- 来源 badge -->
@@ -157,6 +175,7 @@
     <circle cx="60" cy="70" r="84" fill="#60a5fa" opacity="0.09"/>
     <circle cx="430" cy="300" r="100" fill="#38bdf8" opacity="0.07"/>
     <use href="#brand"/>
+    <use href="#header"/>
     <line x1="0" y1="48" x2="480" y2="48" stroke="#1e3a8a" stroke-opacity="0.10"/>
 
     <!-- 来源 badge -->
@@ -194,6 +213,7 @@
     <rect width="480" height="320" rx="24" fill="url(#doneBg)" filter="url(#frameShadow)"/>
     <circle cx="430" cy="70" r="90" fill="#22c55e" opacity="0.08"/>
     <use href="#brand"/>
+    <use href="#header"/>
     <line x1="0" y1="48" x2="480" y2="48" stroke="#14532d" stroke-opacity="0.10"/>
 
     <!-- 来源 badge -->
@@ -232,6 +252,7 @@
     <rect width="480" height="320" rx="24" fill="url(#failBg)" filter="url(#frameShadow)"/>
     <circle cx="430" cy="70" r="90" fill="#f43f5e" opacity="0.07"/>
     <use href="#brand"/>
+    <use href="#header"/>
     <line x1="0" y1="48" x2="480" y2="48" stroke="#7f1d1d" stroke-opacity="0.10"/>
 
     <!-- 来源 badge（Codex） -->
@@ -270,12 +291,13 @@
     <circle cx="430" cy="70" r="92" fill="#a78bfa" opacity="0.10"/>
     <circle cx="40" cy="310" r="80" fill="#c4b5fd" opacity="0.16"/>
     <use href="#brand"/>
+    <use href="#header"/>
     <line x1="0" y1="48" x2="480" y2="48" stroke="#4c1d95" stroke-opacity="0.10"/>
 
     <!-- 无来源 badge，仅状态 -->
-    <rect x="346" y="14" width="112" height="26" rx="13" fill="#ede9fe" stroke="#ddd6fe"/>
-    <circle cx="362" cy="27" r="3.2" fill="#8b5cf6"/>
-    <text x="410" y="31" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#6d28d9">空闲 · 无任务</text>
+    <rect x="392" y="14" width="64" height="26" rx="13" fill="#ede9fe" stroke="#ddd6fe"/>
+    <circle cx="404" cy="27" r="3.2" fill="#8b5cf6"/>
+    <text x="432" y="31" text-anchor="middle" class="sans" font-size="12" font-weight="700" fill="#6d28d9">空闲</text>
 
     <g transform="translate(102,196)">
       <use href="#petBase"/>
@@ -296,14 +318,15 @@
   <rect x="380" y="870" width="640" height="206" rx="16" fill="#ffffff" stroke="#ddd7c9" filter="url(#frameShadow)"/>
   <text x="400" y="897" class="sans" font-size="13" font-weight="700" fill="#334155">布局与行为备注</text>
   <line x1="400" y1="906" x2="1000" y2="906" stroke="#e7e2d6"/>
-  <text x="400" y="927" class="sans" font-size="12" fill="#475569">· 左：宠物 · 右：状态卡 · 顶栏右：来源 badge（DSH 青绿 / Codex 蓝）</text>
+  <text x="400" y="927" class="sans" font-size="12" fill="#475569">· 左：宠物 · 右：状态卡 · 顶栏：品牌 / 日期时间与天气 / 来源 badge</text>
   <text x="400" y="950" class="sans" font-size="12" fill="#475569">· 等待超过 1 个：卡片内「还有 N 个等待」；工作 2–3 个显示标题，更多显示数量</text>
   <text x="400" y="973" class="sans" font-size="12" fill="#475569">· 优先级：等待 &gt; 失败 &gt; 完成 &gt; 工作中 &gt; 空闲；等待不会被新提醒挤掉</text>
   <text x="400" y="996" class="sans" font-size="12" fill="#475569">· 停留：完成约 20 s、失败约 30 s（仅展示时计时）；排队超 10 min 丢弃</text>
-  <text x="400" y="1019" class="sans" font-size="12" fill="#475569">· 刷新：场景变化才整屏（约 2–3 秒）；同场景桌宠 1 fps 局部刷新（约 0.45 秒）</text>
-  <text x="400" y="1042" class="sans" font-size="12" fill="#475569">· 造型和配色是可替换素材；不做高频动画，不按 token 刷新</text>
+  <text x="400" y="1019" class="sans" font-size="12" fill="#475569">· 刷新：场景/文案/顶栏变化整屏（约 2–3 秒）；同场景桌宠 1 fps 局部刷新（约 0.45 秒）</text>
+  <text x="400" y="1042" class="sans" font-size="12" fill="#475569">· 时钟按分钟整屏；天气每 10 分钟刷新缓存、TTL 2 小时，缺失显示「天气 --」</text>
+  <text x="400" y="1065" class="sans" font-size="12" fill="#475569">· 造型/配色可替换素材；不做高频动画，不按 token 刷新；独立天气进程联网</text>
 
   <!-- 页脚 -->
-  <text x="40" y="1104" class="sans" font-size="12" fill="#94a3b8">布局草图 · 非最终视觉 · 2026-12-20</text>
+  <text x="40" y="1104" class="sans" font-size="12" fill="#94a3b8">布局草图 · 含顶栏日期时间与天气 · 2026-12-21</text>
   <text x="1020" y="1104" text-anchor="end" class="sans" font-size="12" fill="#94a3b8">画框按 480×320 屏幕像素设计，缩小展示按比例</text>
 </svg>

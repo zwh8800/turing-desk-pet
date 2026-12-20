@@ -11,9 +11,9 @@
 - `docs/technical-design.md`：目标、范围、事件协议、状态机、屏幕策略、限制、实施顺序。动代码前先读。
 - `docs/architecture.svg`：组件与数据流；`docs/ui-layout.svg`：屏幕布局草图。
 
-## 当前阶段（2026-12-20）
+## 当前阶段（2026-12-21）
 
-阶段一（`petd` + 屏幕）和阶段二（DSH Host 插件）已确认（真实会话验收通过）。阶段三（Codex hooks）已实现、单测通过并合并写入 `~/.codex/hooks.json`，待用户在 Codex 审核信任后做交互式 CLI/桌面验收。阶段四 LaunchAgent 已通过 `launchd/Turing 桌宠.app` 后台应用包装器安装为当前用户的登录服务（登录项显示 `Turing 桌宠` 与自定义图标），本机使用用户提供的 `~/Downloads/abg.zip`（第三方素材不入库），待用户确认；安装器不修改其他 LaunchAgent。
+阶段一（`petd` + 屏幕）、阶段二（DSH Host 插件）与阶段四（LaunchAgent）已确认。阶段三（Codex hooks）已实现、单测通过并合并写入 `~/.codex/hooks.json`，待用户在 Codex 审核信任后做交互式 CLI/桌面验收。阶段五（现实日期时间与天气）已实现并安装：顶栏为确认过的方案 A，独立天气进程 `com.turing-desk-pet.weather` 刷新本地缓存，`petd` 只读本机时钟与缓存；`launchd/` 用两个无 Dock 图标的 `.app` 包装器（`Turing 桌宠.app` / `Turing 桌宠天气.app`）让登录项显示直观中文名，本机使用用户提供的 `~/Downloads/abg.zip`（第三方素材不入库），待用户确认。安装器不修改其他 LaunchAgent。
 
 ## 不变量
 
@@ -21,11 +21,11 @@
   - DSH 的 waterfall 监听器必须调用且只调用一次 `next()`，按原样返回 outcome、按原样抛出错误；不能认领或修改审批结果。
   - Codex hook 一律 exit 0 且 stdout 为空（`Stop` / `Interrupt` / `SubagentStop` 的 exit 0 输出必须是 JSON，只有空输出才算不干扰）；不输出 decision。
   - 所有 adapter 的序列化、连接、超时失败都只能影响自己，不能影响宿主。
-- **屏幕只有一个写者**：只有 `petd` 打开 USB 屏。整屏刷新约 2–3 秒；只有场景不变时才按 1 fps 刷桌宠局部矩形，场景或文案变化必须整屏重绘，禁止按 token 更新或更高频动画。写屏期间把新事件攒起来，下一帧只发最新画面。
+- **屏幕只有一个写者**：只有 `petd` 打开 USB 屏。整屏刷新约 2–3 秒；只有场景不变时才按 1 fps 刷桌宠局部矩形，场景或文案变化必须整屏重绘。顶栏日期时间/天气变化只按整分钟或缓存变化触发整屏，禁止按秒、按 token 更新或更高频动画。写屏期间把新事件攒起来，下一帧只发最新画面。
 - **屏幕 quirks**（来自 simple-turing-3.5 实机验证，不要「顺手修正」）：VID:PID `1a86:5722`，interface 1，bulk OUT `0x03`，IN `0x82`；初始化顺序为 HELLO → ScreenOn → 亮度 → 11 字节方向命令（`buf[6] = 103`，反向横屏）；不要在横屏后 Clear，不要发 Reset；每条命令独立 USB transfer，命令与像素数据间隔 10 ms，像素按 4096 字节分块。
 - **亮度与素材**：默认亮度 100%，`-b/--brightness 0-100` 可配；`--pet PATH` 只读本地 Petdex v1/v2 网格或 v3 atlas（目录、`pet.json` 或 zip）。zip 先校验成员路径再解压到临时目录读取并清理；素材路径不得出目录、不联网下载，第三方美术不提交仓库。有动画时只在桌宠矩形内按 1 fps 循环各状态的帧序列，单帧素材保持静止，缺失状态整组回退 `idle`。
-- **本地隐私**：daemon 只监听 Unix socket（权限 0600），不联网；不把 prompt、工具参数、模型输出写日志，只保留显示状态所需的短文本。
-- **不碰已有配置**：不能覆盖 `~/.codex/config.toml` 的 `notify`（被 Computer Use 占用）；不能改 DSH 安装目录或手改 DSH profile；DSH 插件通过官方插件安装流程；Codex hooks 写 `~/.codex/hooks.json`，且需要用户在 Codex 里审核信任；LaunchAgent 安装器只操作 `com.turing-desk-pet.daemon` 和其 plist，不改旧的 `com.turing.screen.off` 或其他 LaunchAgent。
+- **本地隐私**：`petd` 只监听 Unix socket（权限 0600），不联网；DSH/Codex 事件、任务/会话/屏幕内容不发网络。唯一联网的是独立天气进程：向 `myip.ipip.net` 取公网归属城市、向 Open-Meteo 查城市坐标和当前天气（超时 5 秒，不发送宿主数据），原子写 0600 `weather.json`（TTL 2 小时，只含展示字段，不存 IP/坐标）；`petd` 只读缓存，缺失/过期/损坏显示 `unknown` 图标与「天气 --」，天气失败不影响桌宠。不把 prompt、工具参数、模型输出写日志，只保留显示状态所需的短文本。
+- **不碰已有配置**：不能覆盖 `~/.codex/config.toml` 的 `notify`（被 Computer Use 占用）；不能改 DSH 安装目录或手改 DSH profile；DSH 插件通过官方插件安装流程；Codex hooks 写 `~/.codex/hooks.json`，且需要用户在 Codex 里审核信任；LaunchAgent 安装器只操作 `com.turing-desk-pet.daemon`、`com.turing-desk-pet.weather` 和对应 plist，不改旧的 `com.turing.screen.off` 或其他 LaunchAgent。
 - **不做过度抽象**：没有配置界面、插件系统、多屏幕/多平台支持；先跑通「macOS + DSH + Codex + 这块屏」。
 
 ## 目录
@@ -33,7 +33,7 @@
 - `pet/`：daemon（socket、状态机、调度、渲染）、屏幕驱动、Petdex 素材加载（`pets.py`）
 - `dsh-plugin/`：DSH Host 插件包
 - `codex-hooks/`：Codex hook 适配入口
-- `launchd/`：LaunchAgent 安装、卸载脚本与 `Turing 桌宠.app` 后台包装器
+- `launchd/`：LaunchAgent 安装、卸载脚本与 `Turing 桌宠.app` / `Turing 桌宠天气.app` 后台包装器
 - `assets/`：桌宠素材
 - `docs/`：方案与图（架构变化时同步改文档和 SVG）
 - `previews/`：内置橘猫的五态离线预览
@@ -44,9 +44,9 @@
 - 文档、注释、界面文案用中文；代码标识符用英文。
 - 事件协议改动必须升 `v` 并更新 `docs/technical-design.md`；daemon 安静忽略未知版本/事件。
 - 状态与优先级只在一处实现（`pet` 的状态模型和展示策略）；adapter 只做翻译。
-- 时间相关逻辑注入 clock，方便测试 TTL 与合并渲染。
+- 时间相关逻辑注入 clock（含顶栏墙上时钟与天气缓存 TTL），方便测试跨分钟、TTL 与合并渲染。
 - 提交按主题拆小；不提交 `.venv`、`node_modules`、日志、本地状态。
-- 实现顺序按方案：daemon + 屏幕 → DSH 插件 → Codex hooks → LaunchAgent / 安装。每完成一个阶段先停下汇报，等用户确认。
+- 实现顺序按方案：daemon + 屏幕 → DSH 插件 → Codex hooks → LaunchAgent / 安装 → 日期时间与天气。每完成一个阶段先停下汇报，等用户确认。
 
 ## 验证
 
