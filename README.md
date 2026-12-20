@@ -2,7 +2,7 @@
 
 把一块 Turing Smart Screen 3.5"（480×320）USB 小屏变成电脑上的 AI 桌宠：DSH 和 Codex 在做什么、什么时候需要你处理、什么时候结束，都显示在桌面上。
 
-当前处于**技术方案阶段**，还没有实现代码。
+当前完成**阶段一：`petd` + 屏幕**；DSH 插件、Codex hooks 与 LaunchAgent 尚未开始，按方案需等确认后进入下一阶段。
 
 ## 要解决的问题
 
@@ -26,18 +26,51 @@ AI 任务常常跑很久，人离开窗口就不知道进展。这个桌宠：
 - [架构图](docs/architecture.svg)
 - [界面草图](docs/ui-layout.svg)
 
-## 计划中的目录
+## 目录
 
 ```text
-pet/          Python 常驻服务：事件接收、状态机、渲染、屏幕驱动
-dsh-plugin/   DSH Host 插件
-codex-hooks/  Codex hook 适配入口
+pet/          Python 常驻服务：协议、状态机、渲染、屏幕驱动、假事件 CLI
+dsh-plugin/   DSH Host 插件（阶段二）
+codex-hooks/  Codex hook 适配入口（阶段三）
 assets/       桌宠素材
 docs/         方案与图
-tests/        单测与事件 fixtures
+tests/        单测与集成测试
+previews/     五种状态的离线 PNG 预览
+```
+
+## 本地运行（阶段一）
+
+需要 Python 3.12+、`libusb`，并插好 Turing 3.5" 屏。
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+
+# 终端 A：启动 daemon（唯一打开屏幕的进程）
+.venv/bin/python -m pet.daemon
+
+# 终端 B：用假事件翻页（默认来源 dsh，可用 --source codex）
+.venv/bin/python -m pet.fake_events working
+.venv/bin/python -m pet.fake_events waiting
+.venv/bin/python -m pet.fake_events done
+.venv/bin/python -m pet.fake_events failed
+```
+
+- `working` / `waiting` / `done` / `failed` 都是自包含的演示场景；`done` 会先清掉同来源的演示等待请求。
+- 等待状态不会自动消失；`done` / `failed` 提醒按 TTL（20 s / 30 s）回到空闲。`idle` 只清理演示会话与等待，不强制清掉已完成的提醒。
+- 屏幕不可用时 daemon 仍会接收事件并在 5 s 后重试；事件与协议定义见[技术方案](docs/technical-design.md)。
+
+离线预览与测试：
+
+```bash
+.venv/bin/pytest
+ls previews/   # idle / working / waiting / done / failed
 ```
 
 ## 状态
 
 - [x] 技术方案
-- [ ] 第一版实现
+- [x] 阶段一：`petd` + 屏幕（协议、状态机、渲染、驱动、假事件 CLI、测试）
+- [ ] 阶段二：DSH 插件
+- [ ] 阶段三：Codex hooks
+- [ ] 阶段四：LaunchAgent 与安装
