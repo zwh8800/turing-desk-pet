@@ -1,6 +1,6 @@
 # 技术方案：Turing 桌宠
 
-> 状态：阶段一已实现；阶段二起待确认（2026-12-20）
+> 状态：阶段一已确认；阶段二已实现并安装，待在真实交互中验收；阶段三起待确认（2026-12-20）
 > 第一目标平台：macOS  
 > 事件源：DSH（Host 插件）+ Codex（用户级 hooks）  
 > 屏幕：Turing Smart Screen 3.5"（480×320，USB bulk，反向横屏）
@@ -245,8 +245,11 @@ function observe(requestId, waiting, next) {
 
 #### 安装与验证
 
-- 作为本仓库里的 DSH bundle 包，通过 DSH 插件安装入口装进当前 `web` profile；用户批准后按 DSH 提示重载。插件只依赖 Node 内置模块（`node:net` 等），不在 DSH profile 里装 npm 依赖。
-- 安装后必须用真实会话验收：`turn/start` → `turn/end` 一个简单回合；再触发一次人工审批（如需要确认的 shell 命令）和一个 `ask_user_question`，确认等待提示出现并在回答后消失。特别确认自动允许/拒绝的策略不会让屏幕亮出「等你处理」。
+- 包目录为 `dsh-plugin/`（包名 `dsh-turing-desk-pet`），Host 入口 `index.js`，包含 `package.json`、`cordis.patch.yml`、中英文 `locale/`、`icon.svg` 和 README；通过 DSH 插件管理器的安装入口以本地目录装入当前 `web` profile。插件只依赖 Node 内置模块（`node:net` 等），不在 DSH profile 里装 npm 依赖。
+- 已用 `node --test` 覆盖 20 个用例：事件翻译、顶层会话过滤、标题兜底、500 ms grace、waterfall 原样返回/抛出、断开与超时、timer 与 socket 清理、真实 Unix socket 传输。运行方式：`cd dsh-plugin && npm test`。
+- 2026-12-20 已装入当前 `web` profile；插件管理器返回 `application=applied`，实时加载条目 `include:turing-desk-pet` 为 `active`，daemon 保持运行。
+- 同日以真实适配器直连运行中的 `petd`，走通 `turn.started` → `input.waiting` → `input.resolved` → `turn.finished` → `session.ended`，daemon 日志无异常；这验证了传输链路，不替代真实 DSH 会话触发。
+- 仍需用真实会话逐项验收：简单回合的 `turn/start` → `turn/end`；一次人工审批和一个 `ask_user_question`，确认等待提示出现并在回答后消失。特别确认自动允许/拒绝的策略不会让屏幕亮出「等你处理」。
 
 ### 5.2 Codex 用户级 hooks
 

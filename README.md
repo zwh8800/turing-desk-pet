@@ -2,7 +2,7 @@
 
 把一块 Turing Smart Screen 3.5"（480×320）USB 小屏变成电脑上的 AI 桌宠：DSH 和 Codex 在做什么、什么时候需要你处理、什么时候结束，都显示在桌面上。
 
-当前完成**阶段一：`petd` + 屏幕**；DSH 插件、Codex hooks 与 LaunchAgent 尚未开始，按方案需等确认后进入下一阶段。
+当前完成**阶段一：`petd` + 屏幕**；**阶段二：DSH Host 插件**已实现并装进当前 `web` profile，待真实会话交互验收。Codex hooks 与 LaunchAgent 尚未开始，按方案需等确认后进入下一阶段。
 
 ## 要解决的问题
 
@@ -30,7 +30,7 @@ AI 任务常常跑很久，人离开窗口就不知道进展。这个桌宠：
 
 ```text
 pet/          Python 常驻服务：协议、状态机、渲染、屏幕驱动、假事件 CLI
-dsh-plugin/   DSH Host 插件（阶段二）
+dsh-plugin/   DSH Host 插件
 codex-hooks/  Codex hook 适配入口（阶段三）
 assets/       桌宠素材
 docs/         方案与图
@@ -87,10 +87,22 @@ python3 -m venv .venv
 ls previews/   # idle / working / waiting / done / failed
 ```
 
+## DSH Host 插件（阶段二）
+
+插件把 DSH 顶层会话的轮次状态和请求等待状态发到 `petd` 的 Unix socket；不读取消息正文，不改变审批或回答结果。它只运行在 Host 端，没有前端页面。
+
+```bash
+cd dsh-plugin
+npm test       # Node 内置测试运行器，无第三方依赖
+```
+
+- 包名 `dsh-turing-desk-pet`，已通过 DSH 插件安装流程以本地目录链接到 `web` profile；安装状态为 active。
+- 验收需要真实会话：普通回合、需要用户处理的审批、`ask_user_question`，以及自动允许/拒绝的请求不应亮出等待提示。实现与验证细节见[技术方案](docs/technical-design.md#51-dsh-host-插件)。
+
 ## 状态
 
 - [x] 技术方案
 - [x] 阶段一：`petd` + 屏幕（协议、状态机、渲染、驱动、假事件 CLI、测试）
-- [ ] 阶段二：DSH 插件
+- [ ] 阶段二：DSH 插件（实现与安装完成，待真实会话交互验收）
 - [ ] 阶段三：Codex hooks
 - [ ] 阶段四：LaunchAgent 与安装
