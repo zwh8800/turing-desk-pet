@@ -1,8 +1,0 @@
-#!/bin/sh
-set -e
-
-# 独立天气进程：只更新本地缓存，不打开 USB 屏。
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../../../.." && pwd)
-cd "$REPO_ROOT"
-exec "$REPO_ROOT/.venv/bin/python" -m pet.weather --watch "$@"

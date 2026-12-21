@@ -22,6 +22,7 @@ from .config import (
     PET_ANIMATION_INTERVAL_MS,
     SCREEN_RETRY_SECONDS,
     SOCKET_MAX_LINE_BYTES,
+    WEATHER_REFRESH_SECONDS,
     default_socket_path,
     default_weather_path,
     ensure_state_dir,
@@ -32,7 +33,7 @@ from .model import PetModel, Scene
 from .pets import PetAtlas, PetSkinError, load_petdex
 from .protocol import ProtocolError, decode_event
 from .render import animation_frame_count, pet_region, render
-from .weather import load_weather
+from .weather import Weather, fetch_weather, load_weather, write_weather
 
 
 def monotonic_ms() -> int:
@@ -56,6 +57,8 @@ class PetDaemon:
         animation_interval_ms: int = PET_ANIMATION_INTERVAL_MS,
         wall_clock: Callable[[], datetime] | None = None,
         weather_path: str | Path | None = None,
+        weather_fetcher: Callable[[], Weather] | None = None,
+        weather_refresh_seconds: float = WEATHER_REFRESH_SECONDS,
         log: Callable[[str], None] | None = None,
     ) -> None:
         self.socket_path = Path(socket_path) if socket_path is not None else default_socket_path()
@@ -67,6 +70,12 @@ class PetDaemon:
         self._animation_interval_ms = max(1, animation_interval_ms)
         self._wall_clock = wall_clock
         self._weather_path = Path(weather_path) if weather_path is not None else None
+        if weather_fetcher is not None and self._weather_path is None:
+            raise ValueError("启用天气刷新需要 weather_path")
+        self._weather_fetcher = weather_fetcher
+        self._weather_refresh_seconds = max(0.01, weather_refresh_seconds)
+        self._weather_stop = threading.Event()
+        self._weather_thread: threading.Thread | None = None
         self._log_fn = log
         self._stop_requested = False
         self._socket_created = False
@@ -265,6 +274,49 @@ class PetDaemon:
         )
         return build_header(wall_now, weather)
 
+    def _weather_loop(self) -> None:
+        fetcher = self._weather_fetcher
+        weather_path = self._weather_path
+        if fetcher is None or weather_path is None:
+            return
+        last_error: str | None = None
+        last_shown: tuple[str, str, int] | None = None
+        while not self._weather_stop.is_set():
+            try:
+                weather = fetcher()
+                write_weather(weather_path, weather)
+            except Exception as exc:
+                message = f"天气更新失败：{exc}"
+                if message != last_error:
+                    self._log(message)
+                    last_error = message
+            else:
+                last_error = None
+                shown = (weather.city, weather.condition, weather.temperature_c)
+                if shown != last_shown:
+                    self._log(f"天气已更新：{weather.city} {weather.display_text}")
+                    last_shown = shown
+                self._wake()
+            self._weather_stop.wait(self._weather_refresh_seconds)
+
+    def _start_weather_refresh(self) -> None:
+        if self._weather_fetcher is None:
+            return
+        self._weather_stop.clear()
+        self._weather_thread = threading.Thread(
+            target=self._weather_loop,
+            name="petd-weather",
+            daemon=True,
+        )
+        self._weather_thread.start()
+
+    def _stop_weather_refresh(self) -> None:
+        self._weather_stop.set()
+        thread = self._weather_thread
+        if thread is not None:
+            thread.join(timeout=0.5)
+            self._weather_thread = None
+
     def _next_frame_deadline(self, base_ms: int, now_ms: int) -> int:
         deadline = base_ms + self._animation_interval_ms
         if deadline <= now_ms:
@@ -420,10 +472,12 @@ class PetDaemon:
                 for signum in (signal.SIGINT, signal.SIGTERM):
                     previous_handlers[signum] = signal.getsignal(signum)
                     signal.signal(signum, self._on_signal)
+            self._start_weather_refresh()
             self._log(f"petd 已启动：{self.socket_path}")
             started = True
             self._loop(server, wake_read, wake_write)
         finally:
+            self._stop_weather_refresh()
             for signum, handler in previous_handlers.items():
                 signal.signal(signum, handler)
             if server is not None:
@@ -479,6 +533,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         pet=pet,
         wall_clock=local_now,
         weather_path=default_weather_path(),
+        weather_fetcher=fetch_weather,
     )
     try:
         daemon.serve_forever()

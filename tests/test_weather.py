@@ -1,4 +1,4 @@
-"""天气：归属地解析、WMO 映射、缓存时效与刷新进程的容错。"""
+"""天气：归属地解析、WMO 映射与缓存时效。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ from pet.weather import (
     geocode_city,
     load_weather,
     parse_ipip_city,
-    watch,
     weather_from_dict,
     weather_to_dict,
     write_weather,
@@ -212,49 +211,6 @@ def test_weather_cache_rejects_wrong_types_and_versions(overrides) -> None:
     payload = weather_to_dict(sample_weather())
     payload.update(overrides)
     assert weather_from_dict(payload) is None
-
-
-def test_watch_writes_cache_and_logs_changes_without_spamming(short_tmp, capsys) -> None:
-    path = short_tmp / "weather.json"
-    fetched = sample_weather()
-    outcomes = [WeatherError("网络暂时不可用"), WeatherError("网络暂时不可用"), fetched, fetched]
-    sleeps: list[float] = []
-
-    def fake_fetch():
-        outcome = outcomes.pop(0)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-    def fake_sleep(seconds):
-        sleeps.append(seconds)
-        if not outcomes:
-            raise StopIteration
-
-    with pytest.raises(StopIteration):
-        watch(path=path, fetcher=fake_fetch, sleep=fake_sleep, interval_seconds=0.1)
-    output = capsys.readouterr()
-    assert sleeps == [1.0, 1.0, 1.0, 1.0]
-    assert output.err.count("天气更新失败：网络暂时不可用") == 1
-    assert output.out.strip() == "天气已更新：北京 晴 -7°"
-    assert load_weather(path, now_epoch=NOW + 10) == fetched
-
-
-def test_weather_cli_writes_default_cache_and_reports_failure(short_tmp, monkeypatch, capsys) -> None:
-    path = short_tmp / "weather.json"
-    monkeypatch.setattr(weather_module, "default_weather_path", lambda: path)
-    monkeypatch.setattr(weather_module, "fetch_weather", lambda city: sample_weather())
-    assert weather_module.main(["--city", "北京"]) == 0
-    assert f"北京：晴 -7°（已写入 {path}）" in capsys.readouterr().out
-    assert load_weather(path, now_epoch=NOW + 1) == sample_weather()
-
-    monkeypatch.setattr(
-        weather_module,
-        "fetch_weather",
-        lambda city: (_ for _ in ()).throw(WeatherError("网络不可用")),
-    )
-    assert weather_module.main([]) == 1
-    assert "天气更新失败：网络不可用" in capsys.readouterr().err
 
 
 def test_get_text_uses_utf8_and_wraps_transport_errors(monkeypatch) -> None:

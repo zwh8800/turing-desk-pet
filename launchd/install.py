@@ -21,17 +21,9 @@ from pet.pets import PetSkinError, load_petdex  # noqa: E402
 
 LABEL = "com.turing-desk-pet.daemon"
 DEFAULT_PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
-WEATHER_LABEL = "com.turing-desk-pet.weather"
-DEFAULT_WEATHER_PLIST = (
-    Path.home() / "Library" / "LaunchAgents" / f"{WEATHER_LABEL}.plist"
-)
 DEFAULT_LOG_DIR = Path.home() / "Library" / "Logs" / "turing-desk-pet"
 APP_BUNDLE = REPO_ROOT / "launchd" / "Turing 桌宠.app"
 APP_EXECUTABLE = APP_BUNDLE / "Contents" / "MacOS" / "TuringDeskPet"
-WEATHER_APP_BUNDLE = REPO_ROOT / "launchd" / "Turing 桌宠天气.app"
-WEATHER_APP_EXECUTABLE = (
-    WEATHER_APP_BUNDLE / "Contents" / "MacOS" / "TuringDeskPetWeather"
-)
 # bootout 返回后 launchd 移除旧作业可能超过数秒；只重试 bootstrap，不跳过等待。
 BOOTSTRAP_ATTEMPTS = 40
 BOOTSTRAP_RETRY_SECONDS = 0.25
@@ -82,32 +74,12 @@ def build_document(
     }
 
 
-def build_weather_document(
-    *,
-    executable: str | Path = WEATHER_APP_EXECUTABLE,
-    log_dir: str | Path = DEFAULT_LOG_DIR,
-    repo_root: str | Path = REPO_ROOT,
-) -> dict:
-    """独立的天气缓存刷新服务；与屏幕服务分开，不打开 USB 设备。"""
-
-    log_root = Path(log_dir)
-    return {
-        "Label": WEATHER_LABEL,
-        "ProgramArguments": [str(executable)],
-        "WorkingDirectory": str(Path(repo_root)),
-        "RunAtLoad": True,
-        "KeepAlive": True,
-        "StandardOutPath": str(log_root / "weather.log"),
-        "StandardErrorPath": str(log_root / "weather.err.log"),
-    }
-
-
 def write_document(path: str | Path, document: dict) -> None:
     """原子写入 plist；保留明确的 Label，避免覆盖无关的服务定义。"""
 
     destination = Path(path)
     label = document.get("Label")
-    if label not in {LABEL, WEATHER_LABEL}:
+    if label != LABEL:
         raise ValueError(f"拒绝写入未知的 LaunchAgent Label：{label!r}")
     if destination.exists():
         try:
@@ -136,12 +108,11 @@ def write_document(path: str | Path, document: dict) -> None:
 
 
 def _restart(
-    label: str,
     plist_path: Path,
     launchctl: LdRunner,
     sleep: Callable[[float], None],
 ) -> int:
-    service = f"{_domain()}/{label}"
+    service = f"{_domain()}/{LABEL}"
     launchctl("bootout", service)
     result = None
     for attempt in range(BOOTSTRAP_ATTEMPTS):
@@ -153,7 +124,7 @@ def _restart(
             sleep(BOOTSTRAP_RETRY_SECONDS)
     detail = (result.stderr or result.stdout or "").strip() if result is not None else ""
     print(
-        f"加载 LaunchAgent {label} 失败：{detail or 'launchctl 返回非零'}",
+        f"加载 LaunchAgent {LABEL} 失败：{detail or 'launchctl 返回非零'}",
         file=sys.stderr,
     )
     return 1
@@ -163,76 +134,58 @@ def install(
     pet: str | Path | None = None,
     *,
     plist_path: str | Path = DEFAULT_PLIST,
-    weather_plist_path: str | Path = DEFAULT_WEATHER_PLIST,
     log_dir: str | Path = DEFAULT_LOG_DIR,
     executable: str | Path = APP_EXECUTABLE,
-    weather_executable: str | Path = WEATHER_APP_EXECUTABLE,
     launchctl: LdRunner = _launchctl,
     sleep: Callable[[float], None] = time.sleep,
 ) -> int:
-    """写入两个 plist 并加载服务；已有同 Label 服务会先卸载再加载。"""
+    """写入 plist 并加载服务；已有同 Label 服务会先卸载再加载。"""
 
     resolved_pet = _resolve_pet(pet)
     destination = Path(plist_path)
-    weather_destination = Path(weather_plist_path)
     log_root = Path(log_dir)
     document = build_document(
         resolved_pet,
         executable=executable,
         log_dir=log_root,
     )
-    weather_document = build_weather_document(
-        executable=weather_executable,
-        log_dir=log_root,
-    )
     log_root.mkdir(parents=True, exist_ok=True)
     write_document(destination, document)
-    write_document(weather_destination, weather_document)
-    code = _restart(LABEL, destination, launchctl, sleep)
-    if code != 0:
-        return code
-    return _restart(WEATHER_LABEL, weather_destination, launchctl, sleep)
+    return _restart(destination, launchctl, sleep)
 
 
 def uninstall(
     *,
     plist_path: str | Path = DEFAULT_PLIST,
-    weather_plist_path: str | Path = DEFAULT_WEATHER_PLIST,
     launchctl: LdRunner = _launchctl,
 ) -> int:
-    """卸载当前用户的两个服务并删除 plist；日志、状态目录和缓存保留。"""
+    """卸载当前用户的服务并删除 plist；日志、状态目录和缓存保留。"""
 
-    for label, path in (
-        (LABEL, Path(plist_path)),
-        (WEATHER_LABEL, Path(weather_plist_path)),
-    ):
-        launchctl("bootout", f"{_domain()}/{label}")
-        path.unlink(missing_ok=True)
+    launchctl("bootout", f"{_domain()}/{LABEL}")
+    Path(plist_path).unlink(missing_ok=True)
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="安装或卸载桌宠与天气缓存 LaunchAgent")
+    parser = argparse.ArgumentParser(description="安装或卸载桌宠 LaunchAgent")
     subcommands = parser.add_subparsers(dest="action", required=True)
-    install_parser = subcommands.add_parser("install", help="安装、更新并启动屏幕与天气服务")
+    install_parser = subcommands.add_parser("install", help="安装、更新并启动屏幕服务")
     install_parser.add_argument(
         "--pet",
         type=Path,
         help="本地 Petdex 素材目录或 zip 压缩包（默认使用内置橘猫）",
     )
-    subcommands.add_parser("uninstall", help="停止并删除当前用户的屏幕与天气 LaunchAgent")
+    subcommands.add_parser("uninstall", help="停止并删除当前用户的屏幕 LaunchAgent")
     arguments = parser.parse_args(argv)
 
     try:
         if arguments.action == "install":
             code = install(arguments.pet)
             if code == 0:
-                print(
-                    f"已安装并启动 {LABEL} 和 {WEATHER_LABEL}；日志目录：{DEFAULT_LOG_DIR}"
-                )
+                print(f"已安装并启动 {LABEL}；日志目录：{DEFAULT_LOG_DIR}")
             return code
         uninstall()
-        print(f"已卸载 {LABEL} 和 {WEATHER_LABEL}")
+        print(f"已卸载 {LABEL}")
         return 0
     except (OSError, ValueError) as exc:
         print(f"操作失败：{exc}", file=sys.stderr)

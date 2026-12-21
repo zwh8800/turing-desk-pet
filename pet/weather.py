@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import math
 import os
 import re
-import sys
 import tempfile
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -20,8 +18,6 @@ from urllib.request import Request, urlopen
 from .config import (
     WEATHER_FETCH_TIMEOUT_SECONDS,
     WEATHER_MAX_AGE_SECONDS,
-    WEATHER_REFRESH_SECONDS,
-    default_weather_path,
 )
 
 IPIP_URL = "https://myip.ipip.net/"
@@ -267,87 +263,3 @@ def load_weather(
     if now - weather.fetched_at > max_age_seconds:
         return None
     return weather
-
-
-def watch(
-    *,
-    city: str | None = None,
-    path: str | Path | None = None,
-    interval_seconds: float = WEATHER_REFRESH_SECONDS,
-    fetcher: Callable[[], Weather] | None = None,
-    sleep: Callable[[float], None] = time.sleep,
-) -> None:
-    """常驻后台：启动立即更新，之后每 10 分钟刷新一次；失败保留旧缓存等待重试。"""
-
-    destination = Path(path) if path is not None else default_weather_path()
-    fetch = fetcher if fetcher is not None else (lambda: fetch_weather(city))
-    last_error: str | None = None
-    last_shown: tuple[str, str, int] | None = None
-    while True:
-        try:
-            weather = fetch()
-        except WeatherError as exc:
-            message = str(exc)
-            if message != last_error:
-                print(f"天气更新失败：{message}", file=sys.stderr, flush=True)
-            last_error = message
-        else:
-            last_error = None
-            try:
-                write_weather(destination, weather)
-            except OSError as exc:
-                if str(exc) != last_error:
-                    print(f"天气缓存写入失败：{exc}", file=sys.stderr, flush=True)
-                last_error = str(exc)
-            else:
-                shown = (weather.city, weather.condition, weather.temperature_c)
-                if shown != last_shown:
-                    print(f"天气已更新：{weather.city} {weather.display_text}", flush=True)
-                    last_shown = shown
-        sleep(max(1.0, interval_seconds))
-
-
-def _positive_seconds(value: str) -> float:
-    try:
-        seconds = float(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("刷新间隔必须是数字") from None
-    if seconds <= 0:
-        raise argparse.ArgumentTypeError("刷新间隔必须大于 0")
-    return seconds
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="pet.weather", description="通过 ipip.net 定位并更新桌面天气")
-    parser.add_argument("--city", metavar="CITY", help="指定城市；省略时按 myip.ipip.net 的公网归属地自动判断")
-    parser.add_argument("--watch", action="store_true", help="常驻定期刷新（LaunchAgent 后台使用）")
-    parser.add_argument(
-        "--interval",
-        type=_positive_seconds,
-        default=WEATHER_REFRESH_SECONDS,
-        metavar="SECONDS",
-        help=f"后台刷新间隔秒数（默认 {WEATHER_REFRESH_SECONDS}）",
-    )
-    return parser
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    if args.watch:
-        try:
-            watch(city=args.city, interval_seconds=args.interval)
-        except KeyboardInterrupt:
-            return 0
-        return 0
-    try:
-        weather = fetch_weather(args.city)
-        write_weather(default_weather_path(), weather)
-    except (WeatherError, OSError) as exc:
-        print(f"天气更新失败：{exc}", file=sys.stderr)
-        return 1
-    print(f"{weather.city}：{weather.display_text}（已写入 {default_weather_path()}）")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
