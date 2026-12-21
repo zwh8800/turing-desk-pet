@@ -28,9 +28,9 @@
 2. 任务结束显示完成提示；DSH 明确报错时显示失败提示；Codex 的 `Stop` 只显示「已结束」（它的 hook 不提供成功/失败）。
 3. 需要用户处理时显示「等你处理」，包含来源（DSH/Codex）、会话标题（或工作目录名）和一句话说明，例如「需要你批准 · 运行 shell 命令」。等待状态不自动消失，处理完才消失。
 4. 宿主的正常行为不因桌宠改变：审批结果不变、回答不变；daemon 没启动时，DSH / Codex 照常工作。
-5. 所有 DSH / Codex 事件与元数据只在本机进程间传递，不联网、不向第三方发送。唯一的网络访问来自独立天气进程：向 `myip.ipip.net` 取公网归属城市，再向 Open-Meteo 请求城市坐标和当前天气；请求不包含任何 DSH / Codex 会话、任务或屏幕内容。`petd` 本身仍不联网。
+5. 所有 DSH / Codex 事件与元数据只在本机进程间传递，不联网、不向第三方发送。唯一的网络访问来自 `petd` 内的天气后台线程：向 `myip.ipip.net` 取公网归属城市，再向 Open-Meteo 请求城市坐标和当前天气；请求不包含任何 DSH / Codex 会话、任务或屏幕内容。
 6. 使用当前已经验证过的 USB bulk 驱动方式，真机能显示 480×320 的完整画面。
-7. 顶栏日期/时间取自本机时钟，跨分钟自动整屏刷新；天气来自本地缓存（两小时 TTL），更新失败或离线时显示「天气 --」，其余界面照常工作。
+7. 顶栏日期/时间取自本机时钟，跨分钟自动整屏刷新；天气由同一 `petd` 的后台线程刷新本地缓存（两小时 TTL），更新失败或离线时显示「天气 --」，其余界面照常工作。
 
 ### 1.3 第一版不做
 
@@ -41,7 +41,7 @@
 - 在屏幕上展示 token 流、消息正文、工具调用的完整参数。
 - 图形配置界面、插件系统、主题系统；只保留 `petd` 启动参数和一处常量配置，不做在线素材市场或自动下载。
 - 子代理（DSH subagent / Codex Subagent）单独弹通知。
-- 除顶栏时钟与天气外的在线功能（云同步、远程控制、在线素材市场）；天气不做城市设置界面，只有 `pet.weather --city` 单次命令行参数。
+- 除顶栏时钟与天气外的在线功能（云同步、远程控制、在线素材市场）；天气不做城市设置界面或单独服务，按公网出口城市自动更新。
 
 先把「macOS + 这块屏 + DSH + Codex」做稳；以后要加东西，再在这个架构上加适配器，不提前抽象。
 
@@ -62,7 +62,7 @@
 | Codex hook 限制 | 有 `PermissionRequest`、`UserPromptSubmit`、`Stop`、`Interrupt` 等；**没有**「审批已被用户回答」事件，`Stop` 没有成功/失败字段 | 等用户处理的提示在 DSH 可以精确清除，在 Codex 只能靠后续事件（`PostToolUse` / 下一轮 / `Stop` / `Interrupt`）清除；文案不说「成功」 |
 | Codex 已有配置 | `~/.codex/config.toml` 里的 `notify` 已被 Codex Computer Use 占用；`~/.codex/hooks.json` 目前不存在 | 不动 `notify`，只新增 hooks 配置；安装时如果已有 hooks 要合并，不能覆盖 |
 | Codex hook 信任 | 用户级 hooks 修改后必须在 `/hooks` 或 Codex 桌面「设置 → Hooks」中审核信任；信任绑定定义，改动后要重审 | 安装说明必须包含「信任 hooks」这一步，否则 hook 不会运行 |
-| 本机时钟与天气 | 本机时钟/系统时区可直接读取；`myip.ipip.net` 的纯文本响应可解析出公网归属城市（国内出口），Open-Meteo 提供免 key 的地理编码与当前天气 | 时钟只在本地计算；独立进程按城市更新本地缓存，`petd` 只读缓存、不联网 |
+| 本机时钟与天气 | 本机时钟/系统时区可直接读取；`myip.ipip.net` 的纯文本响应可解析出公网归属城市（国内出口），Open-Meteo 提供免 key 的地理编码与当前天气 | 时钟只在本地计算；`petd` 的天气后台线程更新本地缓存，主循环只读缓存 |
 
 还有一个待验证点：DSH 的 `approval/request` 是 waterfall 调用，即使策略自动允许/拒绝，也可能先经过该事件。方案用 500 ms 的 grace（见 5.1）过滤掉「立即自动解决」的请求；真实使用中需要拿实际会话确认不会把自动审批误报成「等你处理」。如果 grace 不可靠，再去找 DSH 真正的用户应答入口，不凭猜测下结论。
 
@@ -77,8 +77,8 @@
 | `petd` | Python | 独立常驻进程，由 LaunchAgent 管理 | 接收事件、维护会话状态、决定显示内容、渲染 480×320 图像、独占 USB 屏 |
 | DSH Host 插件（`dsh-plugin/`） | JS/TS（运行在 DSH Host 内） | DSH 进程 | 监听 DSH 事件，翻译成统一事件，发到 Unix socket；只做观察 |
 | Codex hook 适配（`codex-hooks/`） | Python，仅标准库足够 | 每个 hook 一个短命进程 | 读 stdin 的 hook JSON，翻译成统一事件，发到 Unix socket，exit 0 |
-| 天气刷新进程（`pet/weather.py`） | Python，由独立 LaunchAgent 管理 | 独立常驻进程 | 每 10 分钟查询公网归属城市 → Open-Meteo 当前天气，原子写入 `weather.json`（0600）；不写屏、不接收宿主事件 |
-| LaunchAgent | plist | 用户登录会话 | `com.turing-desk-pet.daemon` 拉起并守护 `petd`，`com.turing-desk-pet.weather` 拉起并守护天气刷新；日志写到 `~/Library/Logs/turing-desk-pet/` |
+| 天气刷新（`pet/weather.py`） | Python，`petd` 的后台线程 | 与 `petd` 同进程 | 每 10 分钟查询公网归属城市 → Open-Meteo 当前天气，原子写入 `weather.json`（0600），更新后唤醒主循环；不写屏、不接收宿主事件 |
+| LaunchAgent | plist | 用户登录会话 | `com.turing-desk-pet.daemon` 拉起并守护 `petd`；日志写到 `~/Library/Logs/turing-desk-pet/` |
 
 目录：
 
@@ -87,7 +87,7 @@ turing-desk-pet/
 ├── pet/                  # petd：协议、状态模型、展示策略、渲染、USB 驱动、Petdex 素材加载
 ├── dsh-plugin/           # DSH Host 插件包（独立 package）
 ├── codex-hooks/          # Codex hook 适配入口
-├── launchd/              # LaunchAgent 安装器与两个最小 .app 包装器
+├── launchd/              # LaunchAgent 安装器与最小 .app 包装器
 ├── assets/               # 内置桌宠场景素材、字体选择
 ├── docs/                 # 本方案与 SVG 图
 ├── previews/             # 五个状态的离线 PNG 预览
@@ -108,7 +108,7 @@ turing-desk-pet/
 2. Codex 触发 hook → 短命适配进程翻译成统一事件 → 写到同一个 Unix socket → exit 0。
 3. `petd` 从 socket 读取事件，校验后交给状态模型。
 4. 状态模型生成「每会话状态」和「待展示提醒队列」。
-5. 独立天气进程每 10 分钟把城市、天气短文案、温度与更新时间写入本地 `weather.json`；`petd` 只读这份缓存，并读取本机时钟生成顶栏的日期、时间、天气。
+5. `petd` 的后台线程每 10 分钟把城市、天气短文案、温度与更新时间写入本地 `weather.json`，更新后唤醒主循环；主循环只读这份缓存，并读取本机时钟生成顶栏的日期、时间、天气。
 6. 展示策略选出当前画面；场景/文案/顶栏变化才整屏渲染并写屏，同场景桌宠每秒只刷局部矩形。
 7. `petd` 唯一地驱动 USB 屏。
 
@@ -303,7 +303,7 @@ function observe(requestId, waiting, next) {
 
 - 入口 `codex-hooks/hook.py` 只用 Python 标准库：读 stdin JSON、取六个事件所需的白名单字段、连 Unix socket 发一行后立即退出；最外层捕获所有异常并返回 0，不打印 stdout/stderr。标题按 `session_id` 从 `$CODEX_HOME/session_index.jsonl`（默认 `~/.codex/session_index.jsonl`）读取 `thread_name`，同一 id 以最后一条为准；索引缺失、损坏或标题为空时回退 `cwd` 最后一级目录名。索引只读，不读会话正文；Codex 的自动名称可能晚于首轮开始，后续事件会带来新标题。`tool_name` 截到 128 字符，其余字段按协议上限截断；超长的审批 `request_id` 用稳定 SHA-256 摘要缩短，常规情况仍是 `codex:<session>:<turn>:permission`。不转发 `prompt`、`tool_input`、`last_assistant_message`、`tool_response` 等正文。
 - 安装器 `codex-hooks/install.py` 提供 `install` / `uninstall`，默认读写 `~/.codex/hooks.json`：替换本项目旧条目（按本仓库 `hook.py` 绝对路径识别）、保留其它 hooks 与顶层说明；只在成功解析并合并后原子写回，文件权限 0600；不碰 `config.toml` 的 `notify`。
-- `tests/test_codex_hooks.py` 共 24 个测试，覆盖六个事件翻译、敏感字段不泄漏、异常输入静默、长度截断、会话名称索引读取及回退、真实子进程发送一行与 daemon 缺席静默，以及合并安装/幂等/保留已有 hooks/卸载/损坏文件不覆盖；阶段五完成后全量 Python 测试共 257 个通过。
+- `tests/test_codex_hooks.py` 共 24 个测试，覆盖六个事件翻译、敏感字段不泄漏、异常输入静默、长度截断、会话名称索引读取及回退、真实子进程发送一行与 daemon 缺席静默，以及合并安装/幂等/保留已有 hooks/卸载/损坏文件不覆盖；阶段五完成后全量 Python 测试共 254 个通过。
 - 2026-12-20 已写入本机 `~/.codex/hooks.json`（`SessionEnd` 同步，其余五类事件 `async: true`），`config.toml` 校验未变；**等待用户在 Codex 设置 → Hooks 或 CLI `/hooks` 审核信任**。此前六类全写 `async: true` 时，Codex 提示 `running async SessionEnd hook synchronously`；改为省略 `SessionEnd` 的 `async` 后警告消失。
 - 用临时 `CODEX_HOME` 和 `--dangerously-bypass-hook-trust` 运行内置 `codex-cli 0.179.0-alpha.5.1` 的 `codex exec`，探针确认实际输入里 `UserPromptSubmit`、`PostToolUse`、`Stop`、`SessionEnd` 必备字段与上表一致（`SessionEnd` 无 `turn_id`）。一次性的 `codex exec` 退出时会取消尚未完成的异步 `Stop` hook（`SessionEnd` 始终同步）；同步模式探针可收到 `Stop`。除 `SessionEnd` 外保持 `async: true`，交互式 CLI 与桌面端的结束提醒待信任后验收。非交互自动拒绝未触发 `PermissionRequest`，人工审批同样待交互式验收。
 
@@ -371,7 +371,7 @@ function observe(requestId, waiting, next) {
 - 同场景不整屏重发。当前宠物在该状态有多帧时，按 `PET_ANIMATION_INTERVAL_MS = 1000` 每秒推进一步，只发送桌宠矩形：内置橘猫 4 帧、177×211 像素；Petdex 按声明或网格帧数循环、矩形 160×176 像素（含阴影和缩小边距）。单帧素材不轮播。1 fps 是节奏上限，不按 token 刷新，也不做更高频动画。
 - 场景变化优先于动画：等待下一帧期间新标题/状态到达就立即整屏重绘，并从新场景第 0 帧重新计时；整屏写完后按完成时间重新起算 1 秒，不追赶错过的帧。局部写入失败按屏幕异常处理：关闭、按间隔重试，重连后先整屏恢复。
 - 顶栏与场景一起决定是否需要整屏：`HeaderInfo` 只包含日期、星期、`HH:MM`、天气图标类别与文案，不包含秒。`petd` 每轮和每次 `select` 返回后都用注入的 `wall_clock`（默认本机本地时间）计算当前顶栏；与上次整屏的顶栏不同才整屏重绘，并在同分钟剩余时间内等待，因此空闲时也会在整分钟醒来更新时钟，但不会按秒重绘。注入时钟也让测试可控制跨分钟与天气缓存。
-- 天气缓存只在本地读取：每轮重新读取 `weather.json`，超过 `WEATHER_MAX_AGE_SECONDS = 7200`、损坏或不存在时按无天气渲染。天气进程写缓存不会建立 socket 连接，`petd` 最迟在下一个整分钟边界引入新值（无论当时是空闲还是工作）；如恰好有事件/动画唤醒则更早。天气更新不会中断当前动画节奏或增加写屏频率。
+- 天气缓存由主循环按轮读取：超过 `WEATHER_MAX_AGE_SECONDS = 7200`、损坏或不存在时按无天气渲染。后台线程写缓存后通过进程内唤醒让主循环立即计算顶栏（与事件写入 socket 使用同一唤醒路径），无论当时是空闲还是工作；没有缓存变化时按整分钟触发。天气更新不会中断当前动画节奏或增加写屏频率。
 - 启动：打开屏幕并初始化后，先发当前画面（无会话时是空闲场景）；屏幕没插或打开失败时 daemon 不退出，按固定间隔重试，期间状态照常更新，屏幕恢复后发送最新画面。
 
 ## 7. 屏幕驱动与渲染
@@ -424,10 +424,10 @@ function observe(requestId, waiting, next) {
 - Python 3.12+（本机当前 3.14.6），项目内 `.venv`；`pip install pyusb Pillow numpy`。libusb 用 Homebrew 安装。
 - `petd` 模块入口：`.venv/bin/python -m pet.daemon [--brightness 0-100] [--pet PATH]`。不带参数时使用内置橘猫和 100% 亮度；`--pet` 指向本地素材目录、`pet.json` 或 zip 压缩包。
 - LaunchAgent：`~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`，`Label=com.turing-desk-pet.daemon`，`ProgramArguments` 指向仓库内最小后台应用包装器 `launchd/Turing 桌宠.app/Contents/MacOS/TuringDeskPet`（可带安装时指定的 `--pet` 参数），`RunAtLoad=true`、`KeepAlive=true`；工作目录为仓库路径；stdout/stderr 写 `~/Library/Logs/turing-desk-pet/petd.log` 与 `petd.err.log`。`.app` 带 `LSUIElement=true`、`CFBundleDisplayName=CFBundleName=Turing 桌宠` 和自定义橘猫 `AppIcon.icns`，启动脚本 `exec` 项目 `.venv/bin/python -m pet.daemon`，因此系统后台项目列表显示 `Turing 桌宠`，而不是 `python`。plist 由 `launchd/install.py` 生成。
-- 天气刷新服务：`~/Library/LaunchAgents/com.turing-desk-pet.weather.plist`，`Label=com.turing-desk-pet.weather`，`ProgramArguments` 指向 `launchd/Turing 桌宠天气.app/Contents/MacOS/TuringDeskPetWeather`（同样是无 Dock 图标、带图标的最小后台 `.app`，显示名 `Turing 桌宠天气`，启动脚本 `exec` 项目 `.venv/bin/python -m pet.weather --watch`），`RunAtLoad=true`、`KeepAlive=true`；日志 `weather.log` / `weather.err.log`。它是唯一联网的进程：启动立即更新一次，之后每 `WEATHER_REFRESH_SECONDS = 600` 秒刷新；单次网络请求超时 `WEATHER_FETCH_TIMEOUT_SECONDS = 5` 秒。也可手动 `.venv/bin/python -m pet.weather [--city 城市]` 更新一次，或 `--watch [--interval 秒]` 前台常驻。
-- 天气缓存 `~/Library/Application Support/turing-desk-pet/weather.json`（原子写入，0600）：只含 `version`、`city`、`condition`、`kind`、`temperature_c`、`fetched_at`；不保存公网 IP、经纬度或原始响应。城市由 `myip.ipip.net` 的公网出口归属解析，再用 Open-Meteo 地理编码（只取第一项）和当前天气；查询失败保留旧缓存，超过两小时不再展示，日志只写去重后的失败原因和「城市 天气 温度」，不写 IP。`petd` 只调用缓存读取，不调用任何天气查询或公网访问函数。
+- 天气刷新不单独建进程或 LaunchAgent：`petd` 启动时起一个后台线程，立即更新一次，之后每 `WEATHER_REFRESH_SECONDS = 600` 秒刷新；单次网络请求超时 `WEATHER_FETCH_TIMEOUT_SECONDS = 5` 秒。线程的异常只写去重日志并保留旧缓存，不终止主循环；服务停止时结束线程。
+- 天气缓存 `~/Library/Application Support/turing-desk-pet/weather.json`（原子写入，0600）：只含 `version`、`city`、`condition`、`kind`、`temperature_c`、`fetched_at`；不保存公网 IP、经纬度或原始响应。城市由 `myip.ipip.net` 的公网出口归属解析，再用 Open-Meteo 地理编码（只取第一项）和当前天气；查询失败保留旧缓存，超过两小时不再展示，日志只写去重后的失败原因和「城市 天气 温度」，不写 IP。主循环只读取缓存和本机时钟。
 - 不要用 `KeepAlive` 配合会立刻退出的旧式脚本（旧的 `com.turing.screen.off` 循环熄屏就是这种模式），这里的 `petd` 是长期驻留进程。
-- 安装/升级：`.venv/bin/python launchd/install.py install [--pet PATH]`。脚本先校验素材，再原子写入两个 plist，随后依次对 `com.turing-desk-pet.daemon`、`com.turing-desk-pet.weather` 执行 `launchctl bootout`（未加载时忽略）与 `launchctl bootstrap gui/$UID <plist>`；`bootout` 后 launchd 释放旧作业可能需要数秒，立即 `bootstrap` 可能返回 EIO，因此每个服务最多重试 40 次、每次间隔 0.25 秒（最长约 10 秒）；任一服务加载失败返回 1。重复执行即可替换素材或升级；`weather` 已是最新时也会被重启并立即刷新天气。停用/卸载：`.venv/bin/python launchd/install.py uninstall`，依次 `bootout` 两个 Label 并删除两个 plist，保留日志、状态目录与天气缓存。脚本只操作这两个本项目的 Label，拒绝覆盖 Label 不同的已有 plist，不触碰其他 LaunchAgent（含旧的 `com.turing.screen.off`）。执行安装会短暂重启服务，需用户确认后再做。
+- 安装/升级：`.venv/bin/python launchd/install.py install [--pet PATH]`。脚本先校验素材，再原子写入 `~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`，随后 `launchctl bootout`（未加载时忽略）与 `launchctl bootstrap gui/$UID <plist>`；`bootout` 后 launchd 释放旧作业可能需要数秒，立即 `bootstrap` 可能返回 EIO，因此最多重试 40 次、每次间隔 0.25 秒（最长约 10 秒），加载失败返回 1。重复执行即可替换素材或升级。停用/卸载：`.venv/bin/python launchd/install.py uninstall`，`bootout` 该 Label 并删除 plist，保留日志、状态目录与天气缓存。脚本只操作本项目的 Label，拒绝覆盖 Label 不同的已有 plist，不触碰其他 LaunchAgent（含旧的 `com.turing.screen.off`）。
 - 状态目录：`~/Library/Application Support/turing-desk-pet/`（0700，放 socket 与 `weather.json`）；不需要数据库，不持久化会话状态。
 
 ### 8.2 DSH 插件安装
@@ -461,7 +461,7 @@ function observe(requestId, waiting, next) {
 
 ### 9.2 本地数据
 
-- `petd` 只通过当前用户可读的 Unix socket 收事件；不监听网络端口、不发起外连。DSH 插件与 Codex hooks 也不联网。唯一的对外网络请求来自独立天气进程：向 `myip.ipip.net` 发送普通 HTTPS 请求获取归属城市（站点能看到请求来源公网 IP，但我们不保存 IP），向 Open-Meteo 发送城市名、坐标与天气查询；不携带 DSH / Codex 的任务、会话或屏幕数据。天气数据不用于追踪或通知。
+- `petd` 只通过当前用户可读的 Unix socket 收事件，主循环不监听网络端口、不发起外连；唯一对外网络请求来自同一进程里的天气后台线程：向 `myip.ipip.net` 发送普通 HTTPS 请求获取归属城市（站点能看到请求来源公网 IP，但我们不保存 IP），向 Open-Meteo 发送城市名、坐标与天气查询；不携带 DSH / Codex 的任务、会话或屏幕数据。DSH 插件与 Codex hooks 也不联网。天气数据不用于追踪或通知。
 - 只保存展示所需的元数据：来源、会话 id、标题（`sessionTitle` 生成的短标题）、cwd 末级目录名、工具名、短摘要、时间；不保存完整消息、prompt、工具输入参数、transcript。
 - daemon 日志只写状态转换和错误（session id 前缀、event 类型、error code 等），不写 `summary`/标题正文；日志在 `~/Library/Logs/turing-desk-pet/`，限制大小。
 - 屏幕内容本身可见；屏幕锁屏或别人看到屏幕的风险属于物理环境，方案不额外处理。
@@ -488,7 +488,7 @@ function observe(requestId, waiting, next) {
 | 故障 | daemon 未启动时跑 DSH/Codex；拔掉屏幕；重启 `petd` | 宿主正常；daemon 无崩溃；屏幕重连后恢复最新画面；重启后从空闲开始 |
 | 安装 | 按 8 节步骤从干净环境安装、卸载 | DSH 插件、hooks、LaunchAgent 都可逆，已有配置不受影响 |
 | LaunchAgent | 安装器单测；本机 `launchctl` 真实加载并查看进程与日志 | plist 的 `RunAtLoad` / `KeepAlive` / 应用包装器参数 / 日志路径正确；`bootout`→`bootstrap` （含瞬时失败重试）成功且不覆盖无关 plist；`launchctl print` 为 running、`petd.err.log` 出现「屏幕已连接」、socket 为 0600；`sfltool dumpbtm` 中后台项目名称为 `Turing 桌宠`；`--pet ~/Downloads/abg.zip` 的 ABG 图集离线渲染核对通过 |
-| 日期时间与天气 | 注入时钟/缓存的渲染与 daemon 单测；真实缓存生成与顶栏预览 | 顶栏日期/星期、时间、八个图标类别、天气文案与温度布局稳定，超长自适应不压 badge；无缓存/过期/损坏缓存显示「天气 --」；空闲 daemon 跨分钟自动整屏一次、缓存更新后最迟下个整分钟整屏，不按秒刷新；`weather.json` 为 0600 且只含展示字段；`com.turing-desk-pet.weather` 运行并每 10 分钟刷新，网络失败不影响 `petd` |
+| 日期时间与天气 | 注入时钟/缓存的渲染与 daemon 单测；真实缓存生成与顶栏预览 | 顶栏日期/星期、时间、八个图标类别、天气文案与温度布局稳定，超长自适应不压 badge；无缓存/过期/损坏缓存显示「天气 --」；空闲 daemon 跨分钟自动整屏一次、后台线程更新缓存后立即整屏，不按秒刷新；`weather.json` 为 0600 且只含展示字段；`petd` 启动即刷新、每 10 分钟再次刷新，网络失败不影响桌宠 |
 
 真机验收必须包括 DSH 的自动审批和人工审批两种情况，以及 Codex 的等待提示清除时机；这是当前方案里仅有的两个依赖运行时验证的假设。
 
@@ -500,7 +500,7 @@ function observe(requestId, waiting, next) {
 2. **DSH 插件**：监听、翻译、标题、waterfall 旁路；真实会话验收。
 3. **Codex hooks**：适配脚本、`hooks.json` 合并与信任说明；CLI/桌面验收。
 4. **常驻与安装**：LaunchAgent、安装/卸载文档；从干净环境走一遍安装流程。
-5. **日期时间与天气**：顶栏布局与图标、独立天气缓存进程、两小时 TTL 与本地刷新调度、天气 LaunchAgent；无网络时降级占位。
+5. **日期时间与天气**：顶栏布局与图标、`petd` 后台天气线程、两小时 TTL 与本地刷新调度；无网络时降级占位。
 
 ## 12. 当前默认值
 
@@ -510,7 +510,7 @@ function observe(requestId, waiting, next) {
 - 完成提醒展示 20 秒，失败提醒 30 秒；等待不会自动消失。
 - 只显示顶层会话，子代理不单独提醒；多个并行任务显示数量，不轮流翻页。
 - 只做这块 480×320 横屏；亮度默认 100%，可用 `-b/--brightness 0-100` 配置。
-- 顶栏时钟使用本机本地时区，格式「12月21日 周一」「01:25」，跨整分钟更新；不显示秒。天气由 `myip.ipip.net` 按公网出口自动选城市（单次可用 `--city` 指定），每 10 分钟刷新、网络超时 5 秒、缓存最多 2 小时；缺失显示「天气 --」和 `unknown` 图标。
+- 顶栏时钟使用本机本地时区，格式「12月21日 周一」「01:25」，跨整分钟更新；不显示秒。天气由 `petd` 的后台线程按 `myip.ipip.net` 的公网出口自动选城市，每 10 分钟刷新、网络超时 5 秒、缓存最多 2 小时；缺失显示「天气 --」和 `unknown` 图标。
 
 ## 13. 参考
 

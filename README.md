@@ -2,7 +2,7 @@
 
 把一块 Turing Smart Screen 3.5"（480×320）USB 小屏变成电脑上的 AI 桌宠：DSH 和 Codex 在做什么、什么时候需要你处理、什么时候结束，都显示在桌面上。
 
-**阶段一：`petd` + 屏幕**、**阶段二：DSH Host 插件**与**阶段四：LaunchAgent** 已确认（真实会话交互与安装验收通过）。**阶段三：Codex hooks** 已实现并写入 `~/.codex/hooks.json`，待在 Codex 审核信任后完成真实交互验收。**阶段五：现实日期时间与天气**已实现，顶栏按方案 A 显示日期、星期、本地时间与本机天气缓存，独立天气进程随登录刷新缓存。
+**阶段一：`petd` + 屏幕**、**阶段二：DSH Host 插件**与**阶段四：LaunchAgent** 已确认（真实会话交互与安装验收通过）。**阶段三：Codex hooks** 已实现并写入 `~/.codex/hooks.json`，待在 Codex 审核信任后完成真实交互验收。**阶段五：现实日期时间与天气**已实现，顶栏按方案 A 显示日期、星期、本地时间与天气，由 `petd` 的后台线程随登录刷新缓存。
 
 ## 要解决的问题
 
@@ -18,7 +18,7 @@ AI 任务常常跑很久，人离开窗口就不知道进展。这个桌宠：
 - 先支持 macOS；
 - 只支持当前这块 480×320 的 Turing 3.5" 屏（USB bulk，反向横屏）；
 - 只显示，不反向控制 DSH / Codex；
-- DSH / Codex 事件与屏幕内容只留在本机，不经网络；唯一联网的是独立天气进程（向 ipip.net 取公网归属城市、向 Open-Meteo 查天气），不发送任何任务、会话或屏幕数据。
+- DSH / Codex 事件与屏幕内容只留在本机，不经网络；唯一联网的是 `petd` 的后台天气线程（向 ipip.net 取公网归属城市、向 Open-Meteo 查天气），不发送任何任务、会话或屏幕数据。
 
 ## 文档
 
@@ -32,7 +32,7 @@ AI 任务常常跑很久，人离开窗口就不知道进展。这个桌宠：
 pet/          Python 常驻服务：协议、状态机、渲染、屏幕驱动、假事件 CLI
 dsh-plugin/   DSH Host 插件
 codex-hooks/  Codex hook 适配入口与 hooks.json 合并安装
-launchd/      LaunchAgent 安装、卸载脚本与 Turing 桌宠.app / Turing 桌宠天气.app 后台包装器
+launchd/      LaunchAgent 安装、卸载脚本与 Turing 桌宠.app 后台包装器
 assets/       桌宠素材
 docs/         方案与图
 tests/        单测与集成测试
@@ -113,7 +113,7 @@ npm test       # Node 内置测试运行器，无第三方依赖
 # 移除本项目条目
 .venv/bin/python codex-hooks/install.py uninstall
 
-# 单独运行适配与安装测试；全量 257 个测试也可用 .venv/bin/pytest
+# 单独运行适配与安装测试；全量 254 个测试也可用 .venv/bin/pytest
 .venv/bin/pytest tests/test_codex_hooks.py
 ```
 
@@ -125,7 +125,7 @@ npm test       # Node 内置测试运行器，无第三方依赖
 ## LaunchAgent（阶段四）
 
 ```bash
-# 生成/更新两个 plist、设置登录启动并立即加载（省略 --pet 时使用内置橘猫）
+# 生成/更新 plist、设置登录启动并立即加载（省略 --pet 时使用内置橘猫）
 .venv/bin/python launchd/install.py install
 .venv/bin/python launchd/install.py install --pet ~/Downloads/abg.zip
 
@@ -134,13 +134,11 @@ npm test       # Node 内置测试运行器，无第三方依赖
 
 # 查看状态与日志
 launchctl print gui/$(id -u)/com.turing-desk-pet.daemon
-launchctl print gui/$(id -u)/com.turing-desk-pet.weather
 tail -f ~/Library/Logs/turing-desk-pet/petd.err.log
-tail -f ~/Library/Logs/turing-desk-pet/weather.err.log
 ```
 
-- 安装器写 `~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist` 和 `com.turing-desk-pet.weather.plist`，设置 `RunAtLoad` / `KeepAlive`，工作目录为本仓库，日志写到 `~/Library/Logs/turing-desk-pet/`（`petd.log` / `petd.err.log` / `weather.log` / `weather.err.log`）；不会改旧的 `com.turing.screen.off`。两个服务都先 `bootout` 再 `bootstrap`（旧作业释放前 `bootstrap` 可能返回 EIO，每个服务最多重试 40 次、每次间隔 0.25 秒），重复执行即可升级参数；安装前会校验素材，并拒绝覆盖 Label 不同的 plist。
-- 两个 `ProgramArguments` 分别指向 `launchd/Turing 桌宠.app/Contents/MacOS/TuringDeskPet` 与 `launchd/Turing 桌宠天气.app/Contents/MacOS/TuringDeskPetWeather`：无 Dock 图标的最小后台 `.app` 包装器（`LSUIElement`，各自带图标与直观中文名），启动脚本分别 `exec` 项目 `.venv/bin/python -m pet.daemon`（带安装时的 `--pet` 参数）和 `pet.weather --watch`。系统「登录项与扩展」里显示的是 `Turing 桌宠`、`Turing 桌宠天气` 和图标，而不是 `python`。
+- 安装器只写 `~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`，设置 `RunAtLoad` / `KeepAlive`，工作目录为本仓库，日志写到 `~/Library/Logs/turing-desk-pet/`（`petd.log` / `petd.err.log`）；不会改旧的 `com.turing.screen.off`。安装时先 `bootout` 再 `bootstrap`（旧作业释放前 `bootstrap` 可能返回 EIO，最多重试 40 次、每次间隔 0.25 秒），重复执行即可升级参数；安装前会校验素材，并拒绝覆盖 Label 不同的 plist。
+- `ProgramArguments` 指向 `launchd/Turing 桌宠.app/Contents/MacOS/TuringDeskPet`：无 Dock 图标的最小后台 `.app` 包装器（`LSUIElement`，带图标与直观中文名），启动脚本 `exec` 项目 `.venv/bin/python -m pet.daemon`（带安装时的 `--pet` 参数）。系统「登录项与扩展」里显示的是 `Turing 桌宠` 和图标，而不是 `python`。
 - 本机当前已安装并运行，启动参数为 `--pet ~/Downloads/abg.zip`（ABG 素材，第三方文件不入库）。LaunchAgent 运行时不要再手动启动第二个 `pet.daemon`：屏幕只有一个写者；需要手动调试时先 `uninstall` 或 `launchctl bootout`。
 - 安装/卸载逻辑有临时目录和假 `launchctl` 单测；本机用 `launchctl print`、日志「屏幕已连接」、0600 socket 与 `sfltool dumpbtm` 确认运行。
 
@@ -149,20 +147,13 @@ tail -f ~/Library/Logs/turing-desk-pet/weather.err.log
 顶栏自左向右是品牌、`12月21日 周一`、`01:25`（深青粗体）、细分隔线、天气线性图标与「晴 -7°」、右下来源 badge；布局为确认过的方案 A。时间取本机本地时区，跨整分钟自动整屏刷新一次（不按秒刷新）。
 
 ```bash
-# 立即刷新一次天气缓存（默认自动从公网出口归属取城市）
-.venv/bin/python -m pet.weather
-
-# 手动指定城市，或前台常驻每 10 分钟刷新
-.venv/bin/python -m pet.weather --city 北京
-.venv/bin/python -m pet.weather --watch
-
 # 运行日期时间/天气、渲染与守护流程测试
 .venv/bin/pytest tests/test_weather.py tests/test_header.py tests/test_daemon.py tests/test_render.py
 ```
 
-- 独立天气进程（由 `com.turing-desk-pet.weather` 守护，唯一联网组件）每 10 分钟向 `myip.ipip.net` 取归属城市，再通过 Open-Meteo 查城市坐标与当前天气，单次请求超时 5 秒；请求不携带任何 DSH / Codex 数据。失败保留旧缓存，网络中断也不影响 `petd`。
+- 天气由 `petd` 的后台线程刷新：随服务启动立即获取一次，之后每 10 分钟向 `myip.ipip.net` 取归属城市，再通过 Open-Meteo 查城市坐标与当前天气，单次请求超时 5 秒；请求不携带任何 DSH / Codex 数据。不会等待网络返回才服务事件或刷屏；失败只记去重日志、保留旧缓存，不影响桌宠。
 - 缓存为 `~/Library/Application Support/turing-desk-pet/weather.json`（0600，原子写入），只含城市、天气短文案、类别、温度与获取时间，不保存公网 IP 或坐标；TTL 2 小时，缺失/过期/损坏显示 `unknown` 图标与「天气 --」。
-- `petd` 只读本机时钟与天气缓存，不联网；缓存更新或跨分钟时最迟在下一个整分钟整屏一次，不增加或打断 1 fps 局部动画。
+- `petd` 主循环只读本机时钟与天气缓存；后台线程更新缓存或跨整分钟时立即唤醒一次整屏，不增加或打断 1 fps 局部动画。天气刷新只在 `petd` 内，不需要也不应再运行第二个服务。
 
 ## 状态
 

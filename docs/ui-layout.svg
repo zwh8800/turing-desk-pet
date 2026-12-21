@@ -324,7 +324,7 @@
   <text x="400" y="996" class="sans" font-size="12" fill="#475569">· 停留：完成约 20 s、失败约 30 s（仅展示时计时）；排队超 10 min 丢弃</text>
   <text x="400" y="1019" class="sans" font-size="12" fill="#475569">· 刷新：场景/文案/顶栏变化整屏（约 2–3 秒）；同场景桌宠 1 fps 局部刷新（约 0.45 秒）</text>
   <text x="400" y="1042" class="sans" font-size="12" fill="#475569">· 时钟按分钟整屏；天气每 10 分钟刷新缓存、TTL 2 小时，缺失显示「天气 --」</text>
-  <text x="400" y="1065" class="sans" font-size="12" fill="#475569">· 造型/配色可替换素材；不做高频动画，不按 token 刷新；独立天气进程联网</text>
+  <text x="400" y="1065" class="sans" font-size="12" fill="#475569">· 造型/配色可替换素材；不做高频动画，不按 token 刷新；petd 内天气线程联网</text>
 
   <!-- 页脚 -->
   <text x="40" y="1104" class="sans" font-size="12" fill="#94a3b8">布局草图 · 含顶栏日期时间与天气 · 2026-12-21</text>
