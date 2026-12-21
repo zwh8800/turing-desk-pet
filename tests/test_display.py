@@ -184,6 +184,23 @@ def test_show_region_sends_only_the_rectangles_pixels(usb_env) -> None:
     screen.close()
 
 
+def test_screen_off_sends_command_108_without_closing_handle(usb_env) -> None:
+    device, _, sleeps = usb_env
+    screen = display.UsbScreen()
+    with pytest.raises(display.DisplayError, match="屏幕尚未打开"):
+        screen.off()
+
+    screen.open()
+    device.writes.clear()
+    sleeps.clear()
+    screen.off()
+
+    assert device.writes == [(0x03, bytes([0, 0, 0, 0, 0, 108]), 10_000)]
+    assert sleeps == []
+    assert screen._device is device
+    screen.close()
+
+
 def test_show_region_accepts_bottom_right_corner_and_rejects_bad_bounds(usb_env) -> None:
     device, _, _ = usb_env
     screen = display.UsbScreen()

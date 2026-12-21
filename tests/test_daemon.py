@@ -31,17 +31,20 @@ class FakeBackend:
         self,
         *,
         fail_open: bool = False,
+        fail_off: bool = False,
         fail_shows: set[int] | None = None,
         fail_regions: set[int] | None = None,
         on_show=None,
         on_region=None,
     ) -> None:
         self.fail_open = fail_open
+        self.fail_off = fail_off
         self.fail_shows = fail_shows or set()
         self.fail_regions = fail_regions or set()
         self.on_show = on_show
         self.on_region = on_region
         self.open_calls = 0
+        self.off_calls = 0
         self.close_calls = 0
         self.opened = False
         self.shows: list[Image.Image] = []
@@ -64,6 +67,11 @@ class FakeBackend:
         if self.on_show is not None:
             self.on_show(self._show_calls, image)
         self.history.append(("show", self._show_calls))
+
+    def off(self) -> None:
+        self.off_calls += 1
+        if self.fail_off:
+            raise DisplayError("模拟关屏失败")
 
     def show_region(self, image: Image.Image, x: int, y: int) -> None:
         self._region_calls += 1
@@ -131,6 +139,8 @@ def make_daemon(
     weather_path=None,
     weather_fetcher=None,
     weather_refresh=600,
+    screen_usable=None,
+    screen_poll: float = 0.02,
 ) -> PetDaemon:
     logs = logs if logs is not None else []
     return PetDaemon(
@@ -145,6 +155,8 @@ def make_daemon(
         weather_path=weather_path,
         weather_fetcher=weather_fetcher,
         weather_refresh_seconds=weather_refresh,
+        screen_usable=screen_usable,
+        screen_state_poll_seconds=screen_poll,
         log=logs.append,
     )
 
@@ -707,3 +719,104 @@ def test_unavailable_weather_keeps_placeholder_header(short_tmp) -> None:
             daemon._model.current_scene,
             header=HeaderInfo("12月21日 周一", "01:05", "天气 --", "unknown"),
         ).tobytes()
+
+
+def test_locked_start_skips_opening_and_unlock_renders_latest_scene(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    allowed = [False]
+    backend = FakeBackend()
+    logs: list[str] = []
+    daemon = make_daemon(path, backend, logs, screen_usable=lambda: allowed[0])
+    with running(daemon):
+        wait_until(lambda: path.exists())
+        time.sleep(0.08)
+        assert backend.open_calls == 0
+        assert backend.shows == []
+
+        send_event(path, ev("turn.started", title="解锁后显示", at=1_000))
+        wait_until(lambda: daemon._model.current_scene.kind is SceneKind.WORKING)
+        time.sleep(0.08)
+        assert backend.open_calls == 0
+        assert backend.shows == []
+
+        allowed[0] = True
+        wait_until(lambda: backend.open_calls == 1 and len(backend.shows) == 1)
+        scene = daemon._model.current_scene
+        assert scene.title == "解锁后显示"
+        assert backend.shows[0].tobytes() == render(scene, None, 0).tobytes()
+        assert sum("屏幕已连接" in line for line in logs) == 1
+    assert backend.close_calls == 1
+
+
+def test_lock_turns_off_screen_and_unlock_reopens_with_full_redraw(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    allowed = [True]
+    backend = FakeBackend()
+    logs: list[str] = []
+    daemon = make_daemon(path, backend, logs, screen_usable=lambda: allowed[0])
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+
+        allowed[0] = False
+        wait_until(
+            lambda: backend.off_calls == 1 and backend.close_calls == 1 and not backend.opened
+        )
+
+        # 锁屏期间仍接收事件并更新模型，但不写屏。
+        send_event(path, ev("turn.started", title="锁屏期间的任务", at=1_000))
+        wait_until(lambda: daemon._model.current_scene.kind is SceneKind.WORKING)
+        time.sleep(0.1)
+        assert backend.open_calls == 1
+        assert len(backend.shows) == 1
+
+        allowed[0] = True
+        wait_until(lambda: backend.open_calls == 2 and len(backend.shows) == 2)
+        scene = daemon._model.current_scene
+        assert scene.title == "锁屏期间的任务"
+        assert backend.shows[1].tobytes() == render(scene, None, 0).tobytes()
+        assert sum("屏幕已连接" in line for line in logs) == 2
+        assert sum("主屏已锁屏或休眠，副屏已关闭" in line for line in logs) == 1
+    assert backend.close_calls == 2
+
+
+def test_off_failure_still_closes_and_recovers_after_unlock(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    allowed = [True]
+    backend = FakeBackend(fail_off=True)
+    logs: list[str] = []
+    daemon = make_daemon(path, backend, logs, screen_usable=lambda: allowed[0])
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+
+        allowed[0] = False
+        wait_until(
+            lambda: backend.off_calls == 1 and backend.close_calls == 1 and not backend.opened
+        )
+        wait_until(lambda: any("屏幕不可用：模拟关屏失败" in line for line in logs))
+        time.sleep(0.06)
+        assert backend.open_calls == 1
+
+        allowed[0] = True
+        wait_until(lambda: backend.open_calls == 2 and len(backend.shows) == 2)
+
+
+def test_screen_state_read_failure_is_treated_as_locked_and_recovers(short_tmp) -> None:
+    path = short_tmp / "pet.sock"
+    failing = [True]
+    backend = FakeBackend()
+    logs: list[str] = []
+
+    def check_screen() -> bool:
+        if failing[0]:
+            raise RuntimeError("读不到图形会话")
+        return True
+
+    daemon = make_daemon(path, backend, logs, screen_usable=check_screen)
+    with running(daemon):
+        wait_until(lambda: any("无法读取锁屏状态：读不到图形会话" in line for line in logs))
+        time.sleep(0.08)
+        assert backend.open_calls == 0
+        assert sum("无法读取锁屏状态" in line for line in logs) == 1
+
+        failing[0] = False
+        wait_until(lambda: backend.open_calls == 1 and len(backend.shows) == 1)

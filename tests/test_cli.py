@@ -38,12 +38,14 @@ def test_main_wires_brightness_and_pet_into_daemon(monkeypatch) -> None:
             wall_clock=None,
             weather_path=None,
             weather_fetcher=None,
+            screen_usable=None,
         ) -> None:
             captured["backend_factory"] = backend_factory
             captured["pet"] = pet
             captured["wall_clock"] = wall_clock
             captured["weather_path"] = weather_path
             captured["weather_fetcher"] = weather_fetcher
+            captured["screen_usable"] = screen_usable
 
         def serve_forever(self) -> None:
             captured["served"] = True
@@ -59,6 +61,7 @@ def test_main_wires_brightness_and_pet_into_daemon(monkeypatch) -> None:
     assert captured["wall_clock"] is daemon_module.local_now
     assert captured["weather_path"] == daemon_module.default_weather_path()
     assert captured["weather_fetcher"] is daemon_module.fetch_weather
+    assert captured["screen_usable"] is daemon_module.screen_is_usable
 
     assert daemon_module.main([]) == 0
     assert captured["pet"] is None

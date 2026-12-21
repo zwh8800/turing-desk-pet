@@ -25,6 +25,7 @@ from .config import (
 )
 
 _CMD_HELLO = 69
+_CMD_SCREEN_OFF = 108
 _CMD_SCREEN_ON = 109
 _CMD_SET_BRIGHTNESS = 110
 _CMD_SET_ORIENTATION = 121
@@ -68,6 +69,8 @@ class DisplayError(RuntimeError):
 
 class ScreenBackend(Protocol):
     def open(self) -> None: ...
+
+    def off(self) -> None: ...
 
     def show(self, image: Image.Image) -> None: ...
 
@@ -150,6 +153,11 @@ class UsbScreen:
         data = rgb565_bytes(image)
         for offset in range(0, len(data), USB_PIXEL_CHUNK_SIZE):
             self._write(data[offset : offset + USB_PIXEL_CHUNK_SIZE])
+
+    def off(self) -> None:
+        if self._device is None:
+            raise DisplayError("屏幕尚未打开")
+        self._command(_CMD_SCREEN_OFF, command_packet(0, 0, 0, 0, _CMD_SCREEN_OFF))
 
     def show(self, image: Image.Image) -> None:
         if self._device is None:

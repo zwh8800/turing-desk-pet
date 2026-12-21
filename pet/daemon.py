@@ -21,6 +21,7 @@ from .config import (
     CLIENT_TIMEOUT_SECONDS,
     PET_ANIMATION_INTERVAL_MS,
     SCREEN_RETRY_SECONDS,
+    SCREEN_STATE_POLL_SECONDS,
     SOCKET_MAX_LINE_BYTES,
     WEATHER_REFRESH_SECONDS,
     default_socket_path,
@@ -33,6 +34,7 @@ from .model import PetModel, Scene
 from .pets import PetAtlas, PetSkinError, load_petdex
 from .protocol import ProtocolError, decode_event
 from .render import animation_frame_count, pet_region, render
+from .screen_state import screen_is_usable
 from .weather import Weather, fetch_weather, load_weather, write_weather
 
 
@@ -55,6 +57,8 @@ class PetDaemon:
         pet: PetAtlas | None = None,
         retry_seconds: float = SCREEN_RETRY_SECONDS,
         animation_interval_ms: int = PET_ANIMATION_INTERVAL_MS,
+        screen_usable: Callable[[], bool] | None = None,
+        screen_state_poll_seconds: float = SCREEN_STATE_POLL_SECONDS,
         wall_clock: Callable[[], datetime] | None = None,
         weather_path: str | Path | None = None,
         weather_fetcher: Callable[[], Weather] | None = None,
@@ -68,6 +72,8 @@ class PetDaemon:
         self._pet = pet
         self._retry_ms = max(0.0, retry_seconds * 1000)
         self._animation_interval_ms = max(1, animation_interval_ms)
+        self._screen_usable = screen_usable
+        self._screen_state_poll_seconds = max(0.001, screen_state_poll_seconds)
         self._wall_clock = wall_clock
         self._weather_path = Path(weather_path) if weather_path is not None else None
         if weather_fetcher is not None and self._weather_path is None:
@@ -245,18 +251,27 @@ class PetDaemon:
         header: HeaderInfo | None = None,
         last_header: HeaderInfo | None = None,
         wall_now: datetime | None = None,
+        display_allowed: bool = True,
     ) -> float | None:
         waits: list[float] = []
-        if not screen_present:
-            waits.append((next_attempt_ms - now_ms) / 1000)
-        elif scene != last_displayed or (header is not None and header != last_header):
+        if self._screen_usable is not None and (screen_present or not display_allowed):
+            # 屏幕亮着或当前不允许亮屏时定期检查；断屏重试仍按原来的间隔。
+            waits.append(self._screen_state_poll_seconds)
+        if not display_allowed and screen_present:
             return 0.0
-        else:
-            if next_frame_ms is not None:
-                waits.append((next_frame_ms - now_ms) / 1000)
-            if wall_now is not None:
-                # 日期/时间/天气都在顶栏，每到整分钟醒一次检查是否需要整屏更新。
-                waits.append(max(0.001, 60.0 - wall_now.second - wall_now.microsecond / 1_000_000))
+        if display_allowed:
+            if not screen_present:
+                waits.append((next_attempt_ms - now_ms) / 1000)
+            elif scene != last_displayed or (header is not None and header != last_header):
+                return 0.0
+            else:
+                if next_frame_ms is not None:
+                    waits.append((next_frame_ms - now_ms) / 1000)
+                if wall_now is not None:
+                    # 日期/时间/天气都在顶栏，每到整分钟醒一次检查是否需要整屏更新。
+                    waits.append(
+                        max(0.001, 60.0 - wall_now.second - wall_now.microsecond / 1_000_000)
+                    )
         deadline = self._model.next_deadline_ms()
         if deadline is not None:
             waits.append((deadline - now_ms) / 1000)
@@ -350,6 +365,26 @@ class PetDaemon:
         except Exception:
             pass
 
+    def _screen_is_allowed(self) -> bool:
+        checker = self._screen_usable
+        if checker is None:
+            return True
+        try:
+            return bool(checker())
+        except Exception as exc:
+            self._report_unavailable(RuntimeError(f"无法读取锁屏状态：{exc}"))
+            return False
+
+    def _turn_off_screen(self, backend) -> None:
+        try:
+            backend.off()
+        except Exception as exc:
+            self._report_unavailable(exc)
+        else:
+            self._log("主屏已锁屏或休眠，副屏已关闭")
+        finally:
+            self._close_screen(backend)
+
     def _loop(self, server: socket.socket, wake_read: socket.socket, wake_write: socket.socket) -> None:
         self._wake_write = wake_write
         selector = selectors.DefaultSelector()
@@ -367,6 +402,7 @@ class PetDaemon:
                 scene = self._model.advance(now_ms)
                 wall_now = self._wall_clock() if self._wall_clock is not None else None
                 header = self._header_for(wall_now)
+                allowed = self._screen_is_allowed()
                 timeout = self._wait_seconds(
                     now_ms=now_ms,
                     scene=scene,
@@ -377,6 +413,7 @@ class PetDaemon:
                     header=header,
                     last_header=last_header,
                     wall_now=wall_now,
+                    display_allowed=allowed,
                 )
                 for key, _ in selector.select(timeout):
                     if key.data == "wake":
@@ -390,6 +427,17 @@ class PetDaemon:
                 scene = self._model.advance(now_ms)
                 wall_now = self._wall_clock() if self._wall_clock is not None else None
                 header = self._header_for(wall_now)
+                allowed = self._screen_is_allowed()
+                if not allowed:
+                    if screen is not None:
+                        self._turn_off_screen(screen)
+                        screen = None
+                    last_displayed = None
+                    last_header = None
+                    next_attempt_ms = 0
+                    tick = 0
+                    next_frame_ms = None
+                    continue
                 newly_connected = False
                 if screen is None:
                     if now_ms < next_attempt_ms:
@@ -534,6 +582,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         wall_clock=local_now,
         weather_path=default_weather_path(),
         weather_fetcher=fetch_weather,
+        screen_usable=screen_is_usable,
     )
     try:
         daemon.serve_forever()
