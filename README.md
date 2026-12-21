@@ -2,7 +2,7 @@
 
 把一块 Turing Smart Screen 3.5"（480×320）USB 小屏变成电脑上的 AI 桌宠：DSH 和 Codex 在做什么、什么时候需要你处理、什么时候结束，都显示在桌面上。
 
-**阶段一：`petd` + 屏幕**、**阶段二：DSH Host 插件**与**阶段四：LaunchAgent** 已确认（真实会话交互与安装验收通过）。**阶段三：Codex hooks** 已实现并写入 `~/.codex/hooks.json`，待在 Codex 审核信任后完成真实交互验收。**阶段五：现实日期时间与天气**已实现，顶栏按方案 A 显示日期、星期、本地时间与天气，由 `petd` 的后台线程随登录刷新缓存。
+**阶段一：`petd` + 屏幕**、**阶段二：DSH Host 插件**与**阶段四：LaunchAgent** 已确认（真实会话交互与安装验收通过）。**阶段三：Codex hooks** 已实现并写入 `~/.codex/hooks.json`，待在 Codex 审核信任后完成真实交互验收。**阶段五：现实日期时间与天气**已实现，顶栏按方案 A 显示日期、星期、本地时间与天气，由 `petd` 的后台线程随登录刷新缓存。主屏锁屏或显示休眠时副屏自动关闭，解锁/亮屏后恢复当前画面。
 
 ## 要解决的问题
 
@@ -155,6 +155,16 @@ tail -f ~/Library/Logs/turing-desk-pet/petd.err.log
 - 缓存为 `~/Library/Application Support/turing-desk-pet/weather.json`（0600，原子写入），只含城市、天气短文案、类别、温度与获取时间，不保存公网 IP 或坐标；TTL 2 小时，缺失/过期/损坏显示 `unknown` 图标与「天气 --」。
 - `petd` 主循环只读本机时钟与天气缓存；后台线程更新缓存或跨整分钟时立即唤醒一次整屏，不增加或打断 1 fps 局部动画。天气刷新只在 `petd` 内，不需要也不应再运行第二个服务。
 
+## 锁屏与主屏休眠
+
+- `petd` 每轮读取当前图形会话的 `CGSSessionScreenIsLocked` 和主屏 `CGDisplayIsAsleep`（最多 1 秒检查一次，不依赖系统通知）。主屏锁屏或显示休眠时发送 `ScreenOff`（108）并关闭 USB 句柄；解锁且主屏亮屏后重新打开、初始化并整屏显示最新状态。
+- 锁屏期间仍接收 DSH / Codex 事件、更新状态和天气缓存，只是不写屏；启动时已锁屏或休眠不会打开副屏。状态读取失败按锁屏处理，只记去重日志，不退出 daemon。
+
+```bash
+# 运行锁屏状态、屏幕驱动与守护流程测试
+.venv/bin/pytest tests/test_screen_state.py tests/test_display.py tests/test_daemon.py
+```
+
 ## 状态
 
 - [x] 技术方案
@@ -163,3 +173,4 @@ tail -f ~/Library/Logs/turing-desk-pet/petd.err.log
 - [ ] 阶段三：Codex hooks（已实现并安装，待信任后做交互式 CLI/桌面验收）
 - [x] 阶段四：LaunchAgent 与安装（真实安装与后台显示名确认）
 - [ ] 阶段五：现实日期时间与天气（已实现、测试与安装，待确认）
+- [ ] 锁屏/主屏休眠自动开关副屏（已实现、单测通过，待真机验收确认）

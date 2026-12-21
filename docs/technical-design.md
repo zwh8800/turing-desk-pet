@@ -1,6 +1,6 @@
 # 技术方案：Turing 桌宠
 
-> 状态：阶段一、阶段二与阶段四已确认；阶段三 Codex hooks 已实现、安装并完成单测，待在 Codex 信任后做真实会话验收；阶段五（现实日期时间与天气）已实现并启用，待确认（2026-12-21）
+> 状态：阶段一、阶段二与阶段四已确认；阶段三 Codex hooks 已实现、安装并完成单测，待在 Codex 信任后做真实会话验收；阶段五（现实日期时间与天气）已实现并启用，待确认；锁屏/主屏休眠自动开关副屏已实现，待真机验收确认（2026-12-21）
 > 第一目标平台：macOS  
 > 事件源：DSH（Host 插件）+ Codex（用户级 hooks）  
 > 屏幕：Turing Smart Screen 3.5"（480×320，USB bulk，反向横屏）
@@ -78,6 +78,7 @@
 | DSH Host 插件（`dsh-plugin/`） | JS/TS（运行在 DSH Host 内） | DSH 进程 | 监听 DSH 事件，翻译成统一事件，发到 Unix socket；只做观察 |
 | Codex hook 适配（`codex-hooks/`） | Python，仅标准库足够 | 每个 hook 一个短命进程 | 读 stdin 的 hook JSON，翻译成统一事件，发到 Unix socket，exit 0 |
 | 天气刷新（`pet/weather.py`） | Python，`petd` 的后台线程 | 与 `petd` 同进程 | 每 10 分钟查询公网归属城市 → Open-Meteo 当前天气，原子写入 `weather.json`（0600），更新后唤醒主循环；不写屏、不接收宿主事件 |
+| 锁屏状态读取（`pet/screen_state.py`） | Python，`petd` 主循环 | 与 `petd` 同进程 | 每轮读取当前图形会话的 `CGSSessionScreenIsLocked` 与主屏 `CGDisplayIsAsleep`；只读、不联网 |
 | LaunchAgent | plist | 用户登录会话 | `com.turing-desk-pet.daemon` 拉起并守护 `petd`；日志写到 `~/Library/Logs/turing-desk-pet/` |
 
 目录：
@@ -373,6 +374,7 @@ function observe(requestId, waiting, next) {
 - 顶栏与场景一起决定是否需要整屏：`HeaderInfo` 只包含日期、星期、`HH:MM`、天气图标类别与文案，不包含秒。`petd` 每轮和每次 `select` 返回后都用注入的 `wall_clock`（默认本机本地时间）计算当前顶栏；与上次整屏的顶栏不同才整屏重绘，并在同分钟剩余时间内等待，因此空闲时也会在整分钟醒来更新时钟，但不会按秒重绘。注入时钟也让测试可控制跨分钟与天气缓存。
 - 天气缓存由主循环按轮读取：超过 `WEATHER_MAX_AGE_SECONDS = 7200`、损坏或不存在时按无天气渲染。后台线程写缓存后通过进程内唤醒让主循环立即计算顶栏（与事件写入 socket 使用同一唤醒路径），无论当时是空闲还是工作；没有缓存变化时按整分钟触发。天气更新不会中断当前动画节奏或增加写屏频率。
 - 启动：打开屏幕并初始化后，先发当前画面（无会话时是空闲场景）；屏幕没插或打开失败时 daemon 不退出，按固定间隔重试，期间状态照常更新，屏幕恢复后发送最新画面。
+- 副屏跟随主屏的锁屏/亮屏状态：主屏锁屏或主屏显示休眠时，`petd` 发送 `ScreenOff`（108）并关闭 USB 句柄，不再写屏；解锁且主屏唤醒后重新打开、初始化并整屏显示当前最新画面。锁屏期间仍接收事件、更新状态和天气，只是不显示。状态在每轮 `select` 前后检查，超时最多 1 秒，不依赖系统通知，漏通知也能恢复；检查失败按锁屏处理，只记一条去重日志，不退出 daemon。启动时已锁屏或休眠则不打开副屏，等状态恢复后再显示。
 
 ## 7. 屏幕驱动与渲染
 
@@ -387,6 +389,7 @@ function observe(requestId, waiting, next) {
 - 整屏与局部刷新共用 `CMD_DISPLAY_BITMAP`：6 字节命令包写矩形坐标（整帧 x=0,y=0,ex=479,ey=319；局部为桌宠矩形的左上/右下，单独一次 USB transfer）→ 等 10 ms → RGB565 小端像素数据按 4096 字节分块写（每块一次 transfer）。局部像素只含该矩形，不含屏幕其余部分。参考完整项目 `library/lcd/lcd_comm_rev_a.py:178-219` 的 `DisplayPILImage` 矩形坐标用法；480 像素宽整帧的每行是 64 字节 USB 包的整数倍，不会出现跨包半像素。
 - 不调用 `Clear`、不发 `Reset`。这两个在 480×320 横屏的调试中会造成清屏/方向重置/把命令误当像素数据的问题（详细来由见 simple-turing-3.5 的实验记录）。
 - 每个命令单独一次 `write`；`write` 超时先设 10 秒。错误处理：`USBError` / 设备消失时释放接口、关闭设备，回到「屏幕不可用」状态并间隔重试，不崩溃。
+- 关屏命令 `ScreenOff` 是 6 字节命令包 `[0,0,0,0,0,108]`。锁屏或主屏休眠时 `petd` 先发该命令，再释放接口并关闭设备；解锁/亮屏后按上面的初始化顺序重新打开并整屏恢复。`UsbScreen.off()` 要求句柄已打开，只发命令，不自行关闭句柄。
 - 屏幕仅由 `petd` 打开；开发时手动跑 `simple-turing-3.5/main.py` 要在 `petd` 停止时进行。
 - 旧的自用 LaunchAgent `com.turing.screen.off` 与本项目无关，不复用也不修改。
 
@@ -464,7 +467,7 @@ function observe(requestId, waiting, next) {
 - `petd` 只通过当前用户可读的 Unix socket 收事件，主循环不监听网络端口、不发起外连；唯一对外网络请求来自同一进程里的天气后台线程：向 `myip.ipip.net` 发送普通 HTTPS 请求获取归属城市（站点能看到请求来源公网 IP，但我们不保存 IP），向 Open-Meteo 发送城市名、坐标与天气查询；不携带 DSH / Codex 的任务、会话或屏幕数据。DSH 插件与 Codex hooks 也不联网。天气数据不用于追踪或通知。
 - 只保存展示所需的元数据：来源、会话 id、标题（`sessionTitle` 生成的短标题）、cwd 末级目录名、工具名、短摘要、时间；不保存完整消息、prompt、工具输入参数、transcript。
 - daemon 日志只写状态转换和错误（session id 前缀、event 类型、error code 等），不写 `summary`/标题正文；日志在 `~/Library/Logs/turing-desk-pet/`，限制大小。
-- 屏幕内容本身可见；屏幕锁屏或别人看到屏幕的风险属于物理环境，方案不额外处理。
+- 屏幕内容本身可见；主屏锁屏或主屏显示休眠时 `petd` 发送 `ScreenOff` 并释放副屏，解锁/亮屏后恢复当前画面。副屏只在 `petd` 判断主屏未锁屏且未休眠时点亮。
 
 ### 9.3 输入校验
 
@@ -489,6 +492,7 @@ function observe(requestId, waiting, next) {
 | 安装 | 按 8 节步骤从干净环境安装、卸载 | DSH 插件、hooks、LaunchAgent 都可逆，已有配置不受影响 |
 | LaunchAgent | 安装器单测；本机 `launchctl` 真实加载并查看进程与日志 | plist 的 `RunAtLoad` / `KeepAlive` / 应用包装器参数 / 日志路径正确；`bootout`→`bootstrap` （含瞬时失败重试）成功且不覆盖无关 plist；`launchctl print` 为 running、`petd.err.log` 出现「屏幕已连接」、socket 为 0600；`sfltool dumpbtm` 中后台项目名称为 `Turing 桌宠`；`--pet ~/Downloads/abg.zip` 的 ABG 图集离线渲染核对通过 |
 | 日期时间与天气 | 注入时钟/缓存的渲染与 daemon 单测；真实缓存生成与顶栏预览 | 顶栏日期/星期、时间、八个图标类别、天气文案与温度布局稳定，超长自适应不压 badge；无缓存/过期/损坏缓存显示「天气 --」；空闲 daemon 跨分钟自动整屏一次、后台线程更新缓存后立即整屏，不按秒刷新；`weather.json` 为 0600 且只含展示字段；`petd` 启动即刷新、每 10 分钟再次刷新，网络失败不影响桌宠 |
+| 锁屏与主屏休眠 | 假状态源 + daemon 单测；真机锁屏/亮屏 | 启动已锁屏时不打开副屏；锁屏或主屏休眠时发送 `ScreenOff` 并关闭句柄，期间事件照常更新；解锁/亮屏后重开并整屏显示最新状态；状态读取失败按锁屏处理且不退出 |
 
 真机验收必须包括 DSH 的自动审批和人工审批两种情况，以及 Codex 的等待提示清除时机；这是当前方案里仅有的两个依赖运行时验证的假设。
 
@@ -501,6 +505,7 @@ function observe(requestId, waiting, next) {
 3. **Codex hooks**：适配脚本、`hooks.json` 合并与信任说明；CLI/桌面验收。
 4. **常驻与安装**：LaunchAgent、安装/卸载文档；从干净环境走一遍安装流程。
 5. **日期时间与天气**：顶栏布局与图标、`petd` 后台天气线程、两小时 TTL 与本地刷新调度；无网络时降级占位。
+6. **锁屏/主屏休眠自动开关副屏**：`petd` 轮询图形会话锁屏与主屏休眠状态，关闭/恢复副屏，补单测与真机验收。
 
 ## 12. 当前默认值
 
@@ -511,6 +516,7 @@ function observe(requestId, waiting, next) {
 - 只显示顶层会话，子代理不单独提醒；多个并行任务显示数量，不轮流翻页。
 - 只做这块 480×320 横屏；亮度默认 100%，可用 `-b/--brightness 0-100` 配置。
 - 顶栏时钟使用本机本地时区，格式「12月21日 周一」「01:25」，跨整分钟更新；不显示秒。天气由 `petd` 的后台线程按 `myip.ipip.net` 的公网出口自动选城市，每 10 分钟刷新、网络超时 5 秒、缓存最多 2 小时；缺失显示「天气 --」和 `unknown` 图标。
+- 副屏跟随主屏：主屏锁屏或主屏显示休眠时关闭副屏；解锁且主屏亮屏后重新打开并恢复当前画面。状态每 1 秒检查一次，不依赖系统通知；锁屏期间仍接收事件和刷新天气。
 
 ## 13. 参考
 
