@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="940" viewBox="0 0 1320 940" role="img" aria-labelledby="title desc">
+  <title id="title">Turing 桌宠 · 原生 macOS 应用架构方案</title>
+  <desc id="desc">系统登录项启动 Swift 菜单栏主应用。主应用提供原生配置、Petdex 下载与宿主安装引导，通过私有管道管理内嵌 Python 核心。DSH 插件和 Codex 原生 hook 继续向核心 Unix socket 发送协议 v1 事件，只有核心驱动 USB 屏。新版不注册 LaunchAgent。</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; fill: #243244; }
+      .title { font-size: 28px; font-weight: 700; }
+      .heading { font-size: 20px; font-weight: 650; }
+      .body { font-size: 14px; }
+      .small { font-size: 12px; fill: #586779; }
+      .mono { font-family: "SF Mono", Menlo, monospace; font-size: 13px; }
+      .line { fill: none; stroke: #586779; stroke-width: 2; marker-end: url(#arrow); }
+      .box { fill: #fff; stroke: #c8d1dc; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#586779"/>
+    </marker>
+  </defs>
+  <rect width="1320" height="940" fill="#f5f6f8"/>
+  <text x="40" y="52" class="title">Turing 桌宠 · 原生 macOS 应用架构</text>
+  <text x="40" y="82" class="body">目标架构 · SwiftUI / AppKit + 自包含 Python 核心 · A–E 已接入，F 构建审计已实现；完整 UI、宿主、真机、系统登录与发行待验收</text>
+
+  <rect x="40" y="126" width="380" height="112" rx="16" class="box"/>
+  <text x="62" y="160" class="heading">系统登录 / 用户打开应用</text>
+  <text x="62" y="188" class="mono">SMAppService.mainApp</text>
+  <text x="62" y="216" class="small">只注册主 App 登录项，不注册 agent / daemon</text>
+
+  <rect x="40" y="268" width="380" height="142" rx="16" fill="#f0f8ff" stroke="#a8cce7"/>
+  <text x="62" y="304" class="heading">Petdex 目录与素材服务</text>
+  <text x="62" y="334" class="body">URLSession 读取公开目录、下载 JSON / 图集</text>
+  <text x="62" y="362" class="body">校验后存入本机素材库，离线可用</text>
+  <text x="62" y="390" class="small">不执行第三方脚本，不发送 Agent 任务数据</text>
+
+  <rect x="470" y="126" width="440" height="284" rx="18" fill="#fff" stroke="#59978c" stroke-width="2"/>
+  <text x="494" y="166" class="heading">Turing 桌宠.app</text>
+  <text x="494" y="194" class="body">Swift 主应用 · LSUIElement · 菜单栏常驻</text>
+  <line x1="494" y1="210" x2="886" y2="210" stroke="#d5e3df"/>
+  <text x="494" y="240" class="body">正常启动不弹窗；首次打开配置引导</text>
+  <text x="494" y="270" class="body">唯一持久配置写者 · 登录项系统状态</text>
+  <text x="494" y="300" class="body">素材管理 · 宿主配置检测与安装引导</text>
+  <text x="494" y="330" class="body">Process 管理核心 · 有限重启 · 正常退出收尾</text>
+  <text x="494" y="376" class="small">不直接打开 USB，不实现第二份状态机</text>
+
+  <rect x="960" y="126" width="320" height="284" rx="16" class="box"/>
+  <text x="982" y="164" class="heading">原生配置窗口</text>
+  <text x="982" y="196" class="body">NavigationSplitView + Form</text>
+  <text x="982" y="226" class="body">桌宠 / 屏幕 / 天气 / Agent 接入</text>
+  <text x="982" y="256" class="body">通用 / 旧版迁移 / 诊断与关于</text>
+  <text x="982" y="290" class="body">系统菜单、控件、sheet 与文件选择器</text>
+  <text x="982" y="328" class="small">Liquid Glass 用于导航和操作层</text>
+  <text x="982" y="354" class="small">关闭窗口不停止桌宠；退出 App 才停止</text>
+  <text x="982" y="380" class="small">深浅色、减少透明度、键盘与 VoiceOver</text>
+
+  <path d="M420 180 H470" class="line"/>
+  <path d="M420 328 H470" class="line"/>
+  <path d="M910 268 H960" class="line"/>
+  <path d="M690 410 V482" class="line"/>
+  <text x="708" y="434" class="small">私有管道：配置、控制、状态快照</text>
+  <text x="708" y="452" class="small">EOF 请求停止 · 不增加网络监听</text>
+
+  <rect x="40" y="482" width="380" height="238" rx="16" class="box"/>
+  <text x="62" y="520" class="heading">本机 AI Agent</text>
+  <text x="62" y="554" class="body">DSH：现有 JS Host 插件</text>
+  <text x="62" y="580" class="small">官方安装流程 · waterfall 只观察，next() 一次</text>
+  <line x1="62" y1="600" x2="398" y2="600" stroke="#d8dee7"/>
+  <text x="62" y="630" class="body">Codex：原生 pet-hook 短命进程</text>
+  <text x="62" y="656" class="small">合并 hooks，用户在宿主内审核信任</text>
+  <text x="62" y="684" class="small">空 stdout/stderr · exit 0 · 不输出 decision</text>
+
+  <rect x="470" y="482" width="440" height="316" rx="18" fill="#fff" stroke="#6585b8" stroke-width="2"/>
+  <text x="494" y="522" class="heading">pet-core · 内嵌 Python 核心</text>
+  <text x="494" y="552" class="body">随 .app 打包，不依赖用户 Python / Homebrew</text>
+  <rect x="490" y="572" width="400" height="48" rx="8" fill="#eef3fb"/>
+  <text x="506" y="592" class="mono">petd.sock · JSON Lines · 事件 v=1</text>
+  <text x="506" y="610" class="small">目录 0700 / socket 0600 · 原适配器可继续连接</text>
+  <text x="494" y="652" class="body">现有 reducer / 提醒队列 / 展示策略 / Petdex</text>
+  <text x="494" y="682" class="body">天气后台线程 / 锁屏与主屏休眠轮询</text>
+  <text x="494" y="712" class="body">Pillow 渲染 → RGB565 → 唯一 USB 写者</text>
+  <text x="494" y="750" class="small">帧边界热更新；暂停仍收事件；重连恢复最新场景</text>
+  <text x="494" y="774" class="small">独占锁覆盖 socket + USB 生命周期</text>
+
+  <rect x="960" y="498" width="320" height="222" rx="16" fill="#fff9ed" stroke="#d8bc7a"/>
+  <text x="982" y="538" class="heading">Turing 3.5″ USB 副屏</text>
+  <text x="982" y="570" class="body">480×320 · 反向横屏 · 驱动保持不变</text>
+  <text x="982" y="602" class="body">场景变化整屏；同场景最多 1 fps</text>
+  <text x="982" y="634" class="body">时间按分钟 · 天气按缓存变化</text>
+  <text x="982" y="666" class="body">锁屏始终关闭，主屏休眠默认跟随</text>
+  <text x="982" y="694" class="small">不发 Clear / Reset，不抢占其他写者</text>
+
+  <path d="M420 596 H470" class="line"/>
+  <text x="438" y="576" text-anchor="middle" class="small">事件</text>
+  <path d="M910 610 H960" class="line"/>
+  <text x="935" y="590" text-anchor="middle" class="small">USB</text>
+
+  <rect x="40" y="748" width="380" height="94" rx="16" fill="#f0f8ff" stroke="#a8cce7"/>
+  <text x="62" y="782" class="heading">天气服务</text>
+  <text x="62" y="810" class="body">IP 城市（自动模式） / Open-Meteo</text>
+  <text x="62" y="830" class="small">核心后台刷新；自定义城市不查询 IP</text>
+  <path d="M420 782 H446 V748 H470" class="line"/>
+
+  <line x1="40" y1="866" x2="1280" y2="866" stroke="#c8d1dc"/>
+  <text x="40" y="894" class="body">迁移：用户确认后仅停用本项目旧 LaunchAgent；新版本以主 App 登录项运行。</text>
+  <text x="40" y="920" class="small">红线：不改变宿主行为 · 不绕过信任 · 单一 USB 写者 · 任务数据仅在本机 · 素材不执行</text>
+  <text x="1280" y="920" text-anchor="end" class="small">方案草案 · 2026-12-21</text>
+</svg>
