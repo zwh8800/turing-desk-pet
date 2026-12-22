@@ -1,4 +1,4 @@
-"""把纯数据场景渲染成 480×320 画面；同一场景可按帧相位只更新桌宠区域。"""
+"""把纯数据场景渲染为屏幕画面或高分辨率桌面预览。"""
 
 from __future__ import annotations
 
@@ -155,11 +155,12 @@ def _mix(color_a: str, color_b: str, amount: float) -> tuple[int, int, int]:
     return tuple(round(a[i] * (1 - amount) + b[i] * amount) for i in range(3))
 
 
-def _gradient(palette: _Palette) -> Image.Image:
+def _gradient(palette: _Palette, scale: int = 1) -> Image.Image:
     top = np.array(_rgb(palette.bg_top), dtype=np.float32)
     bottom = np.array(_rgb(palette.bg_bottom), dtype=np.float32)
-    ys, xs = np.mgrid[0:SCREEN_HEIGHT, 0:SCREEN_WIDTH].astype(np.float32)
-    t = (xs / SCREEN_WIDTH * 0.36 + ys / SCREEN_HEIGHT * 0.64)[..., None]
+    width, height = SCREEN_WIDTH * scale, SCREEN_HEIGHT * scale
+    ys, xs = np.mgrid[0:height, 0:width].astype(np.float32)
+    t = (xs / width * 0.36 + ys / height * 0.64)[..., None]
     data = np.rint(top * (1 - t) + bottom * t).astype(np.uint8)
     return Image.fromarray(data, "RGB").convert("RGBA")
 
@@ -461,12 +462,8 @@ def _draw_header_info(p: _Painter, scene: Scene, header: HeaderInfo) -> None:
             date_width
             + gap_date_time
             + time_width
-            + gap_divider
-            + divider_width
-            + gap_divider
-            + icon_size
-            + gap_icon
-            + weather_width
+            + (gap_divider + divider_width + gap_divider + icon_size + gap_icon + weather_width
+               if header.weather_text else 0)
         )
         if total_width <= max_width:
             break
@@ -479,6 +476,8 @@ def _draw_header_info(p: _Painter, scene: Scene, header: HeaderInfo) -> None:
     p.text(start_x, baseline_y, header.date_text, size=date_size, fill="#64748B")
     x = start_x + date_width + gap_date_time
     p.text(x, baseline_y - 0.3, header.time_text, size=time_size, weight="bold", fill=p.palette.accent_dark)
+    if not header.weather_text:
+        return
     x += time_width + gap_divider
     p.draw.rectangle(
         p.box(x, baseline_y - divider_height / 2.0, x + divider_width, baseline_y + divider_height / 2.0),
@@ -505,7 +504,7 @@ def _draw_top_bar(p: _Painter, scene: Scene, header: HeaderInfo | None = None) -
     _draw_badge(p, scene)
 
 
-def _draw_petdex(p: _Painter, scene: Scene, pet: PetAtlas, tick: int) -> None:
+def _draw_petdex(p: _Painter, scene: Scene, pet: PetAtlas, tick: int | None) -> None:
     """把 Petdex 图集里的对应状态帧放到左栏，按 tick 在该状态的帧间循环。"""
     cx, bottom = 92, 258
     frame = pet.frame_for(scene.kind, tick)
@@ -521,14 +520,14 @@ def _draw_petdex(p: _Painter, scene: Scene, pet: PetAtlas, tick: int) -> None:
     )
 
 
-def _draw_pet(p: _Painter, scene: Scene, pet: PetAtlas | None = None, tick: int = 0) -> None:
+def _draw_pet(p: _Painter, scene: Scene, pet: PetAtlas | None = None, tick: int | None = 0) -> None:
     if pet is not None:
         _draw_petdex(p, scene, pet, tick)
         return
 
     cx, cy = 102, 192
     kind = scene.kind
-    phase = tick % BUILTIN_ANIMATION_FRAMES
+    phase = (tick or 0) % BUILTIN_ANIMATION_FRAMES
     if kind == SceneKind.IDLE:
         cy += (0, -1, 0, 1)[phase]
     elif kind == SceneKind.WORKING:
@@ -831,9 +830,10 @@ def pet_region(pet: PetAtlas | None = None) -> tuple[int, int, int, int]:
 def render(
     scene: Scene,
     pet: PetAtlas | None = None,
-    tick: int = 0,
+    tick: int | None = 0,
     *,
     header: HeaderInfo | None = None,
+    scale: int = 1,
 ) -> Image.Image:
     palette = _PALETTES[scene.kind]
     painter = _Painter(palette)
@@ -843,8 +843,8 @@ def render(
     _draw_top_bar(painter, scene, header)
     _draw_pet(painter, scene, pet, tick)
     _draw_card(painter, scene)
-    background = _gradient(palette)
-    foreground = painter.layer.resize((SCREEN_WIDTH, SCREEN_HEIGHT), Image.Resampling.LANCZOS)
+    background = _gradient(palette, scale)
+    foreground = painter.layer.resize((SCREEN_WIDTH * scale, SCREEN_HEIGHT * scale), Image.Resampling.LANCZOS)
     background.alpha_composite(foreground)
     return background.convert("RGB")
 
@@ -854,7 +854,7 @@ def render_png(
     path: str | Path,
     *,
     pet: PetAtlas | None = None,
-    tick: int = 0,
+    tick: int | None = 0,
     header: HeaderInfo | None = None,
 ) -> None:
     path = Path(path)

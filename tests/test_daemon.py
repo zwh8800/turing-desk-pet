@@ -669,7 +669,7 @@ def test_weather_refresh_thread_writes_cache_and_wakes_screen(short_tmp) -> None
             )
         )
         assert calls == [1]
-        assert "天气已更新：北京 小雨 3°" in logs
+        assert "天气缓存已更新。" in logs
         assert backend.regions == []
     assert daemon._weather_thread is None
 
@@ -691,12 +691,12 @@ def test_weather_thread_failure_does_not_stop_daemon(short_tmp) -> None:
         weather_fetcher=failing_fetch,
     )
     with running(daemon):
-        wait_until(lambda: any("天气更新失败：网络暂不可用" in line for line in logs))
+        wait_until(lambda: any("天气更新失败；保留同一城市的有效缓存。" in line for line in logs))
         wait_until(lambda: len(backend.shows) == 1)
         send_event(path, ev("turn.started", title="仍然可用", at=1_000))
         wait_until(lambda: daemon._model.current_scene.kind is SceneKind.WORKING)
         wait_until(lambda: len(backend.shows) >= 2)
-        assert sum("天气更新失败：网络暂不可用" in line for line in logs) == 1
+        assert sum("天气更新失败；保留同一城市的有效缓存。" in line for line in logs) == 1
         assert not weather_path.exists()
 
 

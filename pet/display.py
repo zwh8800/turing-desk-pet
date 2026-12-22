@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from typing import Protocol
 
 import numpy as np
+import usb.backend.libusb1
 import usb.core
 import usb.util
 from PIL import Image
@@ -72,6 +74,8 @@ class ScreenBackend(Protocol):
 
     def off(self) -> None: ...
 
+    def set_brightness(self, percent: int) -> None: ...
+
     def show(self, image: Image.Image) -> None: ...
 
     def show_region(self, image: Image.Image, x: int, y: int) -> None: ...
@@ -82,8 +86,11 @@ class ScreenBackend(Protocol):
 class UsbScreen:
     """按 simple-turing-3.5 实机验证过的命令顺序驱动这块屏。"""
 
-    def __init__(self, brightness_percent: int = BRIGHTNESS_PERCENT) -> None:
+    def __init__(
+        self, brightness_percent: int = BRIGHTNESS_PERCENT, *, libusb_path: str | Path | None = None,
+    ) -> None:
         self._brightness = max(0, min(100, brightness_percent))
+        self._libusb_path = Path(libusb_path) if libusb_path is not None else None
         self._device = None
         self._claimed = False
 
@@ -102,7 +109,15 @@ class UsbScreen:
         if self._device is not None:
             return
         try:
-            device = usb.core.find(idVendor=USB_VENDOR_ID, idProduct=USB_PRODUCT_ID)
+            options = {}
+            if self._libusb_path is not None:
+                if not self._libusb_path.is_file():
+                    raise DisplayError("包内 libusb 动态库不存在")
+                backend = usb.backend.libusb1.get_backend(find_library=lambda _: str(self._libusb_path))
+                if backend is None:
+                    raise DisplayError("无法加载包内 libusb 动态库")
+                options["backend"] = backend
+            device = usb.core.find(idVendor=USB_VENDOR_ID, idProduct=USB_PRODUCT_ID, **options)
             if device is None:
                 raise DisplayError("没有找到 Turing 3.5 寸屏幕")
             self._device = device
@@ -153,6 +168,14 @@ class UsbScreen:
         data = rgb565_bytes(image)
         for offset in range(0, len(data), USB_PIXEL_CHUNK_SIZE):
             self._write(data[offset : offset + USB_PIXEL_CHUNK_SIZE])
+
+    def set_brightness(self, percent: int) -> None:
+        if not 0 <= percent <= 100:
+            raise ValueError("亮度必须在 0 到 100 之间")
+        if self._device is None:
+            raise DisplayError("屏幕尚未打开")
+        self._command(_CMD_SET_BRIGHTNESS, command_packet(int(255 - percent * 2.55), 0, 0, 0, _CMD_SET_BRIGHTNESS))
+        self._brightness = percent
 
     def off(self) -> None:
         if self._device is None:

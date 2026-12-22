@@ -29,6 +29,17 @@ def test_five_states_render_to_distinct_480x320_rgb_images() -> None:
     assert len({image.tobytes() for image in rendered.values()}) == 5
 
 
+def test_hidpi_five_states_render_from_high_resolution_layer() -> None:
+    rendered = {kind: render(scene, scale=2) for kind, scene in scenes().items()}
+    for kind, image in rendered.items():
+        assert image.size == (960, 640), kind
+        assert image.mode == "RGB", kind
+        standard = render(scenes()[kind])
+        assert render(scenes()[kind], scale=1).tobytes() == standard.tobytes()
+        assert image.tobytes() != standard.resize(image.size, Image.Resampling.LANCZOS).tobytes()
+    assert len({image.tobytes() for image in rendered.values()}) == 5
+
+
 def test_source_badges_change_output() -> None:
     dsh = render(Scene(kind=SceneKind.WORKING, source="dsh", title="任务", working_count=1))
     codex = render(Scene(kind=SceneKind.WORKING, source="codex", title="任务", working_count=1))

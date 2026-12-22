@@ -66,6 +66,30 @@ def usb_env(monkeypatch):
     return device, calls, sleeps
 
 
+def test_explicit_libusb_path_uses_only_requested_backend(usb_env, tmp_path, monkeypatch) -> None:
+    library = tmp_path / "libusb-1.0.dylib"
+    library.write_bytes(b"stub")
+    backend = object()
+    selected = []
+
+    def get_backend(*, find_library):
+        selected.append(find_library("usb-1.0"))
+        return backend
+
+    monkeypatch.setattr(display.usb.backend.libusb1, "get_backend", get_backend)
+    screen = display.UsbScreen(libusb_path=library)
+    screen.open()
+    assert selected == [str(library)]
+    assert usb_env[1][0][1]["backend"] is backend
+    screen.close()
+
+
+def test_missing_explicit_libusb_never_falls_back(usb_env, tmp_path) -> None:
+    with pytest.raises(display.DisplayError, match="包内 libusb"):
+        display.UsbScreen(libusb_path=tmp_path / "missing.dylib").open()
+    assert not usb_env[1]
+
+
 def test_bitmap_header_reference_and_coordinates() -> None:
     assert display.bitmap_header(0, 0, 479, 319).hex() == "0000077d3fc5"
     assert display.bitmap_header(10, 20, 300, 239) == bytes([2, 129, 68, 176, 239, 197])
@@ -126,6 +150,30 @@ def test_open_sequence_matches_reference_quirks(usb_env) -> None:
     assert ("dispose", device) in calls
     # 不发送 Clear/Reset/ScreenOff 之类额外命令。
     assert len(device.writes) == 4
+
+
+@pytest.mark.parametrize("percent", [0, 25, 50, 75, 100])
+def test_brightness_update_sends_only_one_command(usb_env, percent) -> None:
+    device, _, _ = usb_env
+    screen = display.UsbScreen()
+    screen.open()
+    device.writes.clear()
+    screen.set_brightness(percent)
+    assert [payload for _, payload, _ in device.writes] == [
+        display.command_packet(int(255 - percent * 2.55), 0, 0, 0, 110)
+    ]
+    assert screen._brightness == percent
+    screen.close()
+
+
+def test_brightness_update_requires_connection_and_valid_range(usb_env) -> None:
+    screen = display.UsbScreen()
+    with pytest.raises(display.DisplayError):
+        screen.set_brightness(50)
+    screen.open()
+    with pytest.raises(ValueError):
+        screen.set_brightness(101)
+    screen.close()
 
 
 def test_show_sends_header_then_75_pixel_chunks(usb_env) -> None:

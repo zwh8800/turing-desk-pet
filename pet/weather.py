@@ -6,6 +6,8 @@ import json
 import math
 import os
 import re
+import ssl
+import sys
 import tempfile
 import time
 from dataclasses import asdict, dataclass
@@ -15,6 +17,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from .settings import WeatherCity
 from .config import (
     WEATHER_FETCH_TIMEOUT_SECONDS,
     WEATHER_MAX_AGE_SECONDS,
@@ -23,7 +26,7 @@ from .config import (
 IPIP_URL = "https://myip.ipip.net/"
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
-WEATHER_CACHE_VERSION = 1
+WEATHER_CACHE_VERSION = 2
 WEATHER_KINDS = frozenset({"clear", "partly", "cloudy", "rain", "snow", "fog", "thunder", "unknown"})
 
 # WMO 天气码 → 屏幕上的短文案与图标类别。未知码保留“未知”，不让旧缓存失效。
@@ -107,7 +110,13 @@ def _get_text(url: str, timeout: float) -> str:
         },
     )
     try:
-        with urlopen(request, timeout=timeout) as response:
+        # 随包 OpenSSL 的默认 CA 路径可能指向构建机的 Homebrew。
+        context = (
+            ssl.create_default_context(cafile="/etc/ssl/cert.pem")
+            if sys.platform == "darwin" and getattr(sys, "frozen", False)
+            else None
+        )
+        with urlopen(request, timeout=timeout, context=context) as response:
             payload = response.read(64 * 1024)
             charset = response.headers.get_content_charset() or "utf-8"
             return payload.decode(charset, errors="replace")
@@ -148,17 +157,20 @@ def fetch_weather(
     *,
     timeout: float = WEATHER_FETCH_TIMEOUT_SECONDS,
     clock: Callable[[], float] = time.time,
+    location: WeatherCity | None = None,
 ) -> Weather:
     """查询一次天气；city 省略时由 ipip.net 按公网出口自动判断城市。"""
 
-    if city is None:
-        city = parse_ipip_city(_get_text(IPIP_URL, timeout))
+    if location is not None:
+        resolved_city, latitude, longitude = location.name, location.latitude, location.longitude
     else:
-        city = city.strip()
-        if not city:
-            raise WeatherError("城市名不能为空")
-
-    resolved_city, latitude, longitude = geocode_city(city, timeout=timeout)
+        if city is None:
+            city = parse_ipip_city(_get_text(IPIP_URL, timeout))
+        else:
+            city = city.strip()
+            if not city:
+                raise WeatherError("城市名不能为空")
+        resolved_city, latitude, longitude = geocode_city(city, timeout=timeout)
     query = urlencode(
         {
             "latitude": f"{latitude:.4f}",
@@ -213,6 +225,8 @@ def weather_from_dict(payload: object) -> Weather | None:
         or not math.isfinite(temperature)
         or isinstance(fetched_at, bool)
         or not isinstance(fetched_at, (int, float))
+        or not math.isfinite(fetched_at)
+        or fetched_at < 0
     ):
         return None
     return Weather(
@@ -224,12 +238,12 @@ def weather_from_dict(payload: object) -> Weather | None:
     )
 
 
-def write_weather(path: str | Path, weather: Weather) -> None:
+def write_weather(path: str | Path, weather: Weather, *, location: str = "auto") -> None:
     """原子写入缓存；权限 0600，只包含当前展示所需字段，不含 IP 或位置明细。"""
 
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(weather_to_dict(weather), ensure_ascii=False, sort_keys=True).encode("utf-8")
+    payload = json.dumps({**weather_to_dict(weather), "location": location}, ensure_ascii=False, sort_keys=True).encode("utf-8")
     descriptor, temporary_name = tempfile.mkstemp(prefix=f".{destination.name}.", dir=destination.parent)
     temporary = Path(temporary_name)
     try:
@@ -249,15 +263,20 @@ def load_weather(
     *,
     now_epoch: float | None = None,
     max_age_seconds: float = WEATHER_MAX_AGE_SECONDS,
+    location: str = "auto",
 ) -> Weather | None:
     """读取缓存；超过两小时的旧天气不再展示，避免把旧值当实时值。"""
 
     try:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as handle:
+            payload = json.loads(handle.read(4097))
+            if handle.tell() > 4096:
+                return None
     except (OSError, ValueError):
         return None
     weather = weather_from_dict(payload)
-    if weather is None:
+    if weather is None or payload.get("location") != location:
         return None
     now = time.time() if now_epoch is None else now_epoch
     if now - weather.fetched_at > max_age_seconds:

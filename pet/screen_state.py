@@ -58,6 +58,10 @@ def _main_display_is_asleep() -> bool:
     return bool(_core_graphics.CGDisplayIsAsleep(_core_graphics.CGMainDisplayID()))
 
 
+def read_screen_state() -> tuple[bool, bool]:
+    return _session_is_locked(), _main_display_is_asleep()
+
+
 def screen_is_usable() -> bool:
     """只有未锁屏且主屏点亮时，才允许点亮副屏。"""
 

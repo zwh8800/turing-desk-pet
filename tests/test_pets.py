@@ -472,6 +472,50 @@ def test_zip_archive_rejects_escaping_member_paths(tmp_path, member) -> None:
     assert not (tmp_path / "escape.webp").exists()
 
 
+@pytest.mark.parametrize("member", ["C:/escape.webp", "folder\\escape.webp"])
+def test_zip_rejects_cross_platform_escaping_paths(tmp_path, member):
+    archive = tmp_path / "unsafe.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr(member, "invalid")
+    with pytest.raises(PetSkinError, match="非法路径"):
+        load_petdex(archive)
+
+
+def test_zip_rejects_symlinks_duplicates_and_compression_bombs(tmp_path):
+    import stat
+
+    archive = tmp_path / "unsafe.zip"
+    link = zipfile.ZipInfo("pet.json")
+    link.create_system = 3
+    link.external_attr = (stat.S_IFLNK | 0o777) << 16
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr(link, "../outside")
+    with pytest.raises(PetSkinError, match="符号链接"):
+        load_petdex(archive)
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("pet.json", "{}")
+        bundle.writestr("PET.JSON", "{}")
+    with pytest.raises(PetSkinError, match="重名"):
+        load_petdex(archive)
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr("huge.bin", b"x" * 2_000_000)
+    with pytest.raises(PetSkinError, match="解压量超限"):
+        load_petdex(archive)
+
+
+def test_pet_rejects_oversized_manifest_and_sprite_pixels(tmp_path, monkeypatch):
+    from pet import pets
+
+    root = make_legacy_pack(tmp_path / "pack")
+    monkeypatch.setattr(pets, "MAX_MANIFEST_BYTES", 8)
+    with pytest.raises(PetSkinError, match="256 KiB"):
+        load_petdex(root)
+    monkeypatch.setattr(pets, "MAX_MANIFEST_BYTES", 256 * 1024)
+    monkeypatch.setattr(pets, "MAX_SPRITE_PIXELS", 100)
+    with pytest.raises(PetSkinError, match="像素"):
+        load_petdex(root)
+
+
 def test_zip_archive_reports_missing_damaged_and_invalid_content(tmp_path) -> None:
     with pytest.raises(PetSkinError, match="桌宠压缩包不存在"):
         load_petdex(tmp_path / "missing.zip")

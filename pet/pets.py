@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import stat
 import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
@@ -17,6 +18,13 @@ from .model import SceneKind
 PETDEX_COLUMNS = 8
 PETDEX_FRAME_WIDTH = 192
 PETDEX_FRAME_HEIGHT = 208
+MAX_MANIFEST_BYTES = 256 * 1024
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_ARCHIVE_FILES = 128
+MAX_EXTRACTED_BYTES = 128 * 1024 * 1024
+MAX_SPRITE_BYTES = 32 * 1024 * 1024
+MAX_SPRITE_PIXELS = 16 * 1024 * 1024
+MAX_STATE_FRAMES = 256
 PETDEX_STATES = (
     "idle",
     "running-right",
@@ -110,6 +118,8 @@ def _read_manifest(root: Path) -> dict[str, Any]:
     manifest_path = root / "pet.json"
     if not manifest_path.is_file():
         raise _fail(f"桌宠目录缺少 pet.json：{root}")
+    if manifest_path.is_symlink() or manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+        raise _fail("pet.json 不能是符号链接或超过 256 KiB")
     try:
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -133,6 +143,9 @@ def _sprite_file(root: Path, manifest: dict[str, Any]) -> Path:
         relative = Path(declared)
         if relative.is_absolute() or ".." in relative.parts:
             raise _fail(f"spritesheetPath 必须是桌宠目录内的相对路径：{declared}")
+        for index in range(1, len(relative.parts) + 1):
+            if (base / Path(*relative.parts[:index])).is_symlink():
+                raise _fail("精灵图路径不能包含符号链接")
         candidate = (base / relative).resolve()
         if not candidate.is_relative_to(base):
             raise _fail(f"spritesheetPath 超出桌宠目录：{declared}")
@@ -141,6 +154,8 @@ def _sprite_file(root: Path, manifest: dict[str, Any]) -> Path:
         candidates.append(candidate)
 
     for filename in ("spritesheet.webp", "spritesheet.png"):
+        if (base / filename).is_symlink():
+            raise _fail("精灵图不能是符号链接")
         candidate = (base / filename).resolve()
         if candidate.is_relative_to(base) and candidate.is_file():
             candidates.append(candidate)
@@ -151,10 +166,14 @@ def _sprite_file(root: Path, manifest: dict[str, Any]) -> Path:
 
 def _open_rgba(path: Path) -> Image.Image:
     try:
+        if path.stat().st_size > MAX_SPRITE_BYTES:
+            raise _fail("精灵图文件超过 32 MiB")
         with Image.open(path) as opened:
+            if opened.width * opened.height > MAX_SPRITE_PIXELS:
+                raise _fail("精灵图超过 1600 万像素")
             opened.load()
             return opened.convert("RGBA")
-    except (OSError, UnidentifiedImageError) as exc:
+    except (OSError, UnidentifiedImageError, Image.DecompressionBombError) as exc:
         raise _fail(f"精灵图无法读取：{path}（{exc}）") from exc
 
 
@@ -253,6 +272,8 @@ def _v3_atlas(
             raise _fail(f"atlas.states.{state_name}.row={row} 超出图集行数 {rows}")
         if frames > columns:
             raise _fail(f"atlas.states.{state_name}.frames={frames} 超出图集列数 {columns}")
+        if frames > MAX_STATE_FRAMES:
+            raise _fail(f"atlas.states.{state_name}.frames 超过 256 帧")
         states[state_name] = (row, frames)
     if "idle" not in states:
         raise _fail("atlas.states 必须包含 idle 状态")
@@ -292,16 +313,30 @@ def _load_petdex_dir(root: Path, fallback_name: str | None = None) -> PetAtlas:
 def _load_petdex_archive(archive: Path) -> PetAtlas:
     if not archive.is_file():
         raise _fail(f"桌宠压缩包不存在：{archive}")
+    if archive.stat().st_size > MAX_ARCHIVE_BYTES:
+        raise _fail("桌宠压缩包超过 64 MiB")
     try:
         with tempfile.TemporaryDirectory(prefix="turing-pet-") as temporary:
             root = Path(temporary)
             try:
                 with ZipFile(archive) as bundle:
-                    # 先逐项校验，再解压到临时目录：拒绝绝对路径和上跳路径。
-                    for info in bundle.infolist():
+                    entries = bundle.infolist()
+                    if len(entries) > MAX_ARCHIVE_FILES or sum(info.file_size for info in entries) > MAX_EXTRACTED_BYTES:
+                        raise _fail("桌宠压缩包文件数或解压总量超限")
+                    names: set[str] = set()
+                    for info in entries:
                         member = PurePosixPath(info.filename)
-                        if member.is_absolute() or ".." in member.parts:
+                        if member.is_absolute() or ".." in member.parts or not member.parts or "\\" in info.filename or ":" in info.filename:
                             raise _fail(f"桌宠压缩包包含非法路径：{info.filename}")
+                        name = member.as_posix().casefold()
+                        if name in names:
+                            raise _fail("桌宠压缩包含重名成员")
+                        names.add(name)
+                        kind = stat.S_IFMT(info.external_attr >> 16)
+                        if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
+                            raise _fail("桌宠压缩包不能包含符号链接或特殊文件")
+                        if info.flag_bits & 1 or info.file_size > MAX_SPRITE_BYTES or info.file_size > max(1, info.compress_size) * 1000:
+                            raise _fail("桌宠压缩包成员加密或解压量超限")
                     bundle.extractall(root)
             except PetSkinError:
                 raise

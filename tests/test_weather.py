@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import stat
 from email.message import Message
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -179,7 +180,7 @@ def test_weather_cache_roundtrip_has_only_display_fields_and_is_private(short_tm
     write_weather(path, weather)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     payload = json.loads(path.read_text(encoding="utf-8"))
-    assert set(payload) == {"version", "city", "condition", "kind", "temperature_c", "fetched_at"}
+    assert set(payload) == {"version", "city", "condition", "kind", "temperature_c", "fetched_at", "location"}
     assert "240e" not in path.read_text(encoding="utf-8")
     assert load_weather(path, now_epoch=NOW + 30) == weather
 
@@ -213,7 +214,17 @@ def test_weather_cache_rejects_wrong_types_and_versions(overrides) -> None:
     assert weather_from_dict(payload) is None
 
 
-def test_get_text_uses_utf8_and_wraps_transport_errors(monkeypatch) -> None:
+@pytest.mark.parametrize("frozen", [False, True])
+def test_get_text_uses_utf8_and_wraps_transport_errors(monkeypatch, frozen) -> None:
+    monkeypatch.setattr(weather_module, "sys", SimpleNamespace(platform="darwin", frozen=frozen))
+    expected_context = object() if frozen else None
+
+    def create_context(*, cafile):
+        assert frozen and cafile == "/etc/ssl/cert.pem"
+        return expected_context
+
+    monkeypatch.setattr(weather_module.ssl, "create_default_context", create_context)
+
     class Response:
         headers = Message()
         headers["Content-Type"] = "text/plain; charset=utf-8"
@@ -228,13 +239,29 @@ def test_get_text_uses_utf8_and_wraps_transport_errors(monkeypatch) -> None:
             assert limit == 64 * 1024
             return "当前 IP：1.2.3.4 来自于：中国 北京 北京 电信".encode()
 
-    monkeypatch.setattr(weather_module, "urlopen", lambda request, timeout: Response())
+    def open_response(request, *, timeout, context):
+        assert timeout == 5.0 and context is expected_context
+        return Response()
+
+    monkeypatch.setattr(weather_module, "urlopen", open_response)
     assert "北京" in weather_module._get_text("https://myip.ipip.net/", 5.0)
 
     monkeypatch.setattr(
         weather_module,
         "urlopen",
-        lambda request, timeout: (_ for _ in ()).throw(TimeoutError("超时")),
+        lambda request, timeout, context: (_ for _ in ()).throw(TimeoutError("超时")),
     )
+    with pytest.raises(WeatherError, match="网络请求失败"):
+        weather_module._get_text("https://myip.ipip.net/", 5.0)
+
+
+def test_frozen_weather_never_connects_when_system_ca_is_unavailable(monkeypatch) -> None:
+    monkeypatch.setattr(weather_module, "sys", SimpleNamespace(platform="darwin", frozen=True))
+
+    def missing_ca(*, cafile):
+        raise FileNotFoundError(cafile)
+
+    monkeypatch.setattr(weather_module.ssl, "create_default_context", missing_ca)
+    monkeypatch.setattr(weather_module, "urlopen", lambda *args, **kwargs: pytest.fail("缺少 CA 时不应发出请求"))
     with pytest.raises(WeatherError, match="网络请求失败"):
         weather_module._get_text("https://myip.ipip.net/", 5.0)
