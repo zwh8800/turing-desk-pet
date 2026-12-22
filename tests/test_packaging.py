@@ -1,0 +1,227 @@
+import importlib.util
+import json
+import plistlib
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("release_tools", ROOT / "packaging/release.py")
+release = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(release)
+BUILD_SPEC = importlib.util.spec_from_file_location("build_tools", ROOT / "packaging/build.py")
+build = importlib.util.module_from_spec(BUILD_SPEC)
+BUILD_SPEC.loader.exec_module(build)
+
+
+@pytest.mark.parametrize("name", ["/opt/homebrew/lib/libusb.dylib", "/Users/test/lib.dylib", "../../lib.dylib", "lib.dylib", "@unknown/lib.dylib"])
+def test_release_rejects_external_dependencies(name):
+    with pytest.raises(ValueError):
+        release.check_dependency(name)
+
+
+def test_release_dependency_and_rpath_parsing():
+    output = "binary:\n\t@rpath/Python (compatibility version 3.14.0, current version 3.14.0)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
+    assert release.dependencies(output) == ["@rpath/Python", "/usr/lib/libSystem.B.dylib"]
+    commands = "cmd LC_ID_DYLIB\ncmdsize 48\nname @rpath/Python (offset 24)\n"
+    assert release.install_name(commands) == "@rpath/Python"
+    assert release.dependencies(output, release.install_name(commands)) == ["/usr/lib/libSystem.B.dylib"]
+    assert release.rpaths("Load command 3\n cmd LC_RPATH\n cmdsize 48\n path @executable_path/_internal (offset 12)\n") == ["@executable_path/_internal"]
+
+
+def test_release_resolves_only_in_bundle_paths(tmp_path):
+    app = tmp_path / "App"
+    executable = app / "Contents/MacOS/main"
+    binary = app / "Contents/Resources/core/lib/module.so"
+    assert release.expand_path("@loader_path/../libusb.dylib", binary, executable, app) == binary.parent.parent / "libusb.dylib"
+    assert release.expand_path("@executable_path/../Resources", binary, executable, app) == app / "Contents/Resources"
+    with pytest.raises(ValueError):
+        release.expand_path("@loader_path/../../../../../outside", binary, executable, app)
+    with pytest.raises(ValueError):
+        release.expand_path("@rpath/Python", binary, executable, app)
+
+
+def test_release_rejects_outside_links_and_finds_macho(tmp_path):
+    app = tmp_path / "App"
+    app.mkdir()
+    executable = app / "main"
+    executable.write_bytes(bytes.fromhex("cffaedfe") + b"fake binary, never executed")
+    (app / "inside").symlink_to(executable)
+    assert release.binaries(app) == [executable]
+    (app / "outside").symlink_to(tmp_path / "outside")
+    with pytest.raises(ValueError):
+        release.binaries(app)
+
+
+def test_release_audit_checks_every_binary_without_running_app(tmp_path, monkeypatch):
+    app = tmp_path / "App"
+    resources = app / "Contents/Resources"
+    resources.mkdir(parents=True)
+    info = {"CFBundleIdentifier": "com.turing-desk-pet.app", "LSUIElement": True, "CFBundleShortVersionString": "0.2.0"}
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    files = [app / "Contents/MacOS/TuringDeskPet", resources / "pet-core/pet-core", resources / "hook/pet-hook"]
+    for file in files:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(bytes.fromhex("cffaedfe") + b"fake, never executed")
+    for name in ["dsh-plugin/index.js", "notices/components.json", "notices/libusb-LICENSE.txt", "notices/Python-LICENSE.txt"]:
+        file = resources / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("{}" if file.suffix == ".json" else "test")
+    commands = []
+    def run(*arguments):
+        commands.append(arguments)
+        if arguments[0].endswith("otool") and arguments[1] == "-L":
+            return "binary:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
+        return ""
+    monkeypatch.setattr(release, "run", run)
+    monkeypatch.setattr(release.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, "", "Signature=adhoc\n"))
+    report = release.audit(app)
+    assert report["binaryCount"] == 3 and report["adHoc"] is True
+    assert len([command for command in commands if "--verify" in command]) == 4
+    assert len(report["binaries"]) == 3 and all(len(binary["sha256"]) == 64 for binary in report["binaries"])
+    assert str(tmp_path) not in json.dumps(report)
+
+
+@pytest.mark.parametrize("identity", ["-", "Developer ID Application: 测试 (TEAMID)"])
+def test_release_signing_keeps_adhoc_python_core_loadable(tmp_path, monkeypatch, identity):
+    app = tmp_path / "App"
+    core = app / "Contents/Resources/pet-core/pet-core"
+    main = app / "Contents/MacOS/TuringDeskPet"
+    hook = app / "Contents/Resources/hook/pet-hook"
+    library = app / "Contents/Resources/pet-core/_internal/module.so"
+    framework = app / "Contents/Resources/pet-core/_internal/Python.framework"
+    framework.mkdir(parents=True)
+    monkeypatch.setattr(release, "binaries", lambda _: [library, core, hook, main])
+    commands = []
+    monkeypatch.setattr(release, "run", lambda *arguments: commands.append(arguments))
+    release.sign(app, identity)
+    assert [command[-1] for command in commands] == list(map(str, [library, core, hook, main, framework, app]))
+    for command in commands:
+        options = command[command.index("--options") + 1]
+        assert options == ("0" if identity == "-" and command[-1] == str(core) else "runtime")
+        assert ("--timestamp" in command) == (identity != "-")
+        assert "--entitlements" not in command
+
+
+@pytest.mark.parametrize("load_fails", [False, True])
+def test_release_package_checks_signed_core_before_dmg(tmp_path, monkeypatch, load_fails):
+    app = tmp_path / "App"
+    (app / "Contents/Resources").mkdir(parents=True)
+    monkeypatch.setattr(release, "sign", lambda *args: None)
+    monkeypatch.setattr(release, "audit", lambda _: {"version": "0.2.0"})
+    commands = []
+    monkeypatch.setattr(release, "run", lambda *args: commands.append(args))
+    def launch(arguments, **kwargs):
+        assert arguments[-1] == "--help" and arguments[0].endswith("/pet-core/pet-core")
+        assert kwargs["timeout"] == 30 and kwargs["check"] is True
+        assert kwargs["cwd"].name == "Resources"
+        if load_fails:
+            raise subprocess.CalledProcessError(1, arguments)
+        return subprocess.CompletedProcess(arguments, 0, b"help", b"")
+    monkeypatch.setattr(release.subprocess, "run", launch)
+    output = tmp_path / "output"
+    if load_fails:
+        with pytest.raises(subprocess.CalledProcessError):
+            release.package(app, output, "-", None)
+        assert not commands and not list(output.rglob("*.dmg"))
+    else:
+        dmg = release.package(app, output, "-", None)
+        assert commands[0][1] == "create" and commands[1][1] == "verify"
+        assert json.loads((dmg.parent / "audit.json").read_text())["coreLaunchChecked"] is True
+
+
+def test_release_requires_explicit_valid_identity_for_notarization(tmp_path):
+    with pytest.raises(ValueError):
+        release.package(tmp_path / "App", tmp_path / "output", "-", "profile")
+    with pytest.raises(ValueError):
+        release.package(tmp_path / "App", tmp_path / "output", "Apple Development: test", None)
+    assert not (tmp_path / "output").exists()
+
+
+def runtime_notice_fixture(tmp_path, monkeypatch):
+    directory = tmp_path / "build"
+    analysis = directory / "pyinstaller/pet-core/Analysis-00.toc"
+    analysis.parent.mkdir(parents=True)
+    destination = directory / "notices"
+    destination.mkdir()
+    records = []
+    prefixes = {}
+    for library, component, version, license_name in (
+        ("libssl.3.dylib", "OpenSSL", "3.6.3", "LICENSE.txt"),
+        ("libcrypto.3.dylib", "OpenSSL", "3.6.3", "LICENSE.txt"),
+        ("libzstd.1.dylib", "zstd", "1.5.7_1", "LICENSE"),
+        ("libmpdec.4.dylib", "mpdecimal", "4.0.1", "COPYRIGHT.txt"),
+    ):
+        prefix = tmp_path / "sources" / component / version
+        (prefix / "lib").mkdir(parents=True, exist_ok=True)
+        source = prefix / "lib" / library
+        source.write_bytes(b"fixture, never executed")
+        (prefix / license_name).write_text(f"{component} license fixture\n")
+        prefixes[component] = (prefix, license_name)
+        records.append((library, str(source), "BINARY"))
+    analysis.write_text(repr([[], records]))
+    monkeypatch.setattr(build, "BUILD", directory)
+    return analysis, destination, records, prefixes
+
+
+def test_runtime_notices_follow_actual_build_sources(tmp_path, monkeypatch):
+    _, destination, _, prefixes = runtime_notice_fixture(tmp_path, monkeypatch)
+    (prefixes["OpenSSL"][0] / "NOTICE.txt").write_text("copyright fixture\n")
+    components = {}
+    build.build_runtime_notices(destination, components)
+    assert components == {"OpenSSL": "3.6.3", "zstd": "1.5.7_1", "mpdecimal": "4.0.1"}
+    for component, (prefix, license_name) in prefixes.items():
+        assert (destination / f"{component}-LICENSE.txt").read_bytes() == (prefix / license_name).read_bytes()
+    assert (destination / "OpenSSL-NOTICE.txt").read_text() == "copyright fixture\n"
+    assert str(tmp_path) not in json.dumps(components)
+
+
+@pytest.mark.parametrize("component", ["OpenSSL", "zstd", "mpdecimal"])
+@pytest.mark.parametrize("empty", [False, True])
+def test_runtime_notices_reject_missing_or_empty_license(tmp_path, monkeypatch, component, empty):
+    _, destination, _, prefixes = runtime_notice_fixture(tmp_path, monkeypatch)
+    prefix, name = prefixes[component]
+    if empty:
+        (prefix / name).write_bytes(b"")
+    else:
+        (prefix / name).unlink()
+    with pytest.raises(ValueError, match="对应版本的许可文本"):
+        build.build_runtime_notices(destination, {})
+
+
+def test_runtime_notices_require_all_expected_libraries(tmp_path, monkeypatch):
+    analysis, destination, records, _ = runtime_notice_fixture(tmp_path, monkeypatch)
+    analysis.write_text(repr([records[1:]]))
+    with pytest.raises(ValueError, match="缺少预期动态库"):
+        build.build_runtime_notices(destination, {})
+
+
+def test_runtime_notices_reject_mixed_openssl_versions(tmp_path, monkeypatch):
+    analysis, destination, records, _ = runtime_notice_fixture(tmp_path, monkeypatch)
+    source = tmp_path / "sources/OpenSSL/other-version/lib/libcrypto.3.dylib"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"fixture, never executed")
+    records[1] = ("libcrypto.3.dylib", str(source), "BINARY")
+    analysis.write_text(repr([records]))
+    with pytest.raises(ValueError, match="不同版本"):
+        build.build_runtime_notices(destination, {})
+
+
+@pytest.mark.parametrize("library,component", [("libssl.3.dylib", "OpenSSL"), ("libcrypto.3.dylib", "OpenSSL"),
+                                              ("libzstd.1.dylib", "zstd"), ("libmpdec.4.dylib", "mpdecimal")])
+@pytest.mark.parametrize("empty", [False, True])
+def test_release_rejects_runtime_library_without_license(tmp_path, library, component, empty):
+    app = tmp_path / "App"
+    resources = app / "Contents/Resources"
+    resources.mkdir(parents=True)
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.turing-desk-pet.app", "LSUIElement": True}))
+    for name in ["pet-core/pet-core", "hook/pet-hook", "dsh-plugin/index.js", "notices/components.json",
+                 "notices/libusb-LICENSE.txt", "notices/Python-LICENSE.txt", f"pet-core/_internal/{library}"]:
+        path = resources / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture, never executed")
+    if empty:
+        (resources / "notices" / f"{component}-LICENSE.txt").write_bytes(b"")
+    with pytest.raises(ValueError, match=f"缺少 {component} 动态库的许可文本"):
+        release.audit(app)

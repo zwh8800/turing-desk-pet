@@ -1,0 +1,215 @@
+"""审计包内依赖，按显式参数制作本地签名副本 / DMG；不安装或公开发布。"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import plistlib
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MAGICS = {bytes.fromhex(value) for value in ("feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca")}
+SYSTEM_PREFIXES = ("/usr/lib/", "/System/Library/")
+
+
+def run(*arguments: str) -> str:
+    result = subprocess.run(arguments, cwd=ROOT, check=True, capture_output=True, text=True)
+    return result.stdout
+
+
+def binaries(app: Path) -> list[Path]:
+    result = []
+    for path in app.rglob("*"):
+        if path.is_symlink():
+            if not path.resolve().is_relative_to(app):
+                raise ValueError(f"应用包含出包链接：{path.relative_to(app)}")
+            continue
+        if path.is_file():
+            with path.open("rb") as stream:
+                if stream.read(4) in MAGICS:
+                    result.append(path)
+    return sorted(result, key=lambda path: len(path.parts), reverse=True)
+
+
+def dependencies(output: str, identity: str | None = None) -> list[str]:
+    names = [line.strip().split(" (compatibility version", 1)[0] for line in output.splitlines()[1:] if line.strip()]
+    if identity is not None and names and names[0] == identity:
+        names.pop(0)
+    return names
+
+
+def install_name(output: str) -> str | None:
+    lines = output.splitlines()
+    for index, line in enumerate(lines):
+        if line.strip() == "cmd LC_ID_DYLIB":
+            for item in lines[index + 1:index + 4]:
+                if item.strip().startswith("name "):
+                    return item.strip()[5:].split(" (offset", 1)[0]
+    return None
+
+
+def check_dependency(name: str) -> None:
+    if name.startswith("/") and not name.startswith(SYSTEM_PREFIXES):
+        raise ValueError(f"非系统绝对依赖：{name}")
+    if not name.startswith(("/", "@rpath/", "@loader_path/", "@executable_path/")):
+        raise ValueError(f"未识别的动态库路径：{name}")
+
+
+def rpaths(output: str) -> list[str]:
+    lines = output.splitlines()
+    result = []
+    for index, line in enumerate(lines):
+        if line.strip() == "cmd LC_RPATH":
+            for item in lines[index + 1:index + 4]:
+                if item.strip().startswith("path "):
+                    result.append(item.strip()[5:].split(" (offset", 1)[0])
+    return result
+
+
+def expand_path(name: str, binary: Path, executable: Path, app: Path) -> Path:
+    check_dependency(name.rstrip("/") + "/")
+    if name.startswith("@loader_path"):
+        path = binary.parent / name.removeprefix("@loader_path").lstrip("/")
+    elif name.startswith("@executable_path"):
+        path = executable.parent / name.removeprefix("@executable_path").lstrip("/")
+    elif name.startswith("/"):
+        path = Path(name)
+    else:
+        raise ValueError(f"无法解析动态库搜索路径：{name}")
+    resolved = path.resolve()
+    if not resolved.is_relative_to(app) and not str(resolved).startswith(SYSTEM_PREFIXES):
+        raise ValueError("动态库搜索路径出包")
+    return resolved
+
+
+def audit(app: Path) -> dict:
+    app = app.resolve(strict=True)
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    if info.get("CFBundleIdentifier") != "com.turing-desk-pet.app" or info.get("LSUIElement") is not True:
+        raise ValueError("不是预期的菜单栏桌宠应用")
+    resources = app / "Contents/Resources"
+    for name in ("pet-core/pet-core", "hook/pet-hook", "dsh-plugin/index.js", "notices/components.json", "notices/libusb-LICENSE.txt", "notices/Python-LICENSE.txt"):
+        if not (resources / name).is_file():
+            raise ValueError(f"应用缺少资源：{name}")
+    for library, notice in (("libssl.3.dylib", "OpenSSL"), ("libcrypto.3.dylib", "OpenSSL"),
+                            ("libzstd.1.dylib", "zstd"), ("libmpdec.4.dylib", "mpdecimal")):
+        if (resources / "pet-core/_internal" / library).is_file():
+            license_path = resources / "notices" / f"{notice}-LICENSE.txt"
+            if not license_path.is_file() or license_path.stat().st_size == 0:
+                raise ValueError(f"应用缺少 {notice} 动态库的许可文本")
+    records = []
+    main_executable = app / "Contents/MacOS/TuringDeskPet"
+    core_executable = resources / "pet-core/pet-core"
+    hook_executable = resources / "hook/pet-hook"
+    for path in binaries(app):
+        executable = core_executable if path.is_relative_to(resources / "pet-core") else hook_executable if path.is_relative_to(resources / "hook") else main_executable
+        commands = run("/usr/bin/otool", "-l", str(path))
+        search = rpaths(commands) + rpaths(run("/usr/bin/otool", "-l", str(executable)))
+        roots = [expand_path(name, path, executable, app) for name in search]
+        run("/usr/bin/lipo", "-verify_arch", "arm64", str(path))
+        for dependency in dependencies(run("/usr/bin/otool", "-L", str(path)), install_name(commands)):
+            check_dependency(dependency)
+            if dependency.startswith("@rpath/"):
+                candidates = [(root / dependency.removeprefix("@rpath/")).resolve() for root in roots]
+                if not any(candidate.is_relative_to(app) and candidate.is_file() for candidate in candidates):
+                    raise ValueError(f"rpath 动态库依赖未在包内解析：{path.relative_to(app)}")
+            elif dependency.startswith("@"):
+                resolved = expand_path(dependency, path, executable, app)
+                if not resolved.is_relative_to(app) or not resolved.is_file():
+                    raise ValueError(f"动态库依赖未在包内解析：{path.relative_to(app)}")
+        run("/usr/bin/codesign", "--verify", "--strict", str(path))
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        records.append({"path": str(path.relative_to(app)), "bytes": path.stat().st_size, "sha256": digest})
+    if not records:
+        raise ValueError("未找到 Mach-O 二进制")
+    run("/usr/bin/codesign", "--verify", "--strict", str(app))
+    signature = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=2", str(app)], capture_output=True, text=True, check=True).stderr
+    return {"version": info["CFBundleShortVersionString"], "architecture": "arm64", "binaryCount": len(records),
+            "bytes": sum(path.stat().st_size for path in app.rglob("*") if path.is_file() and not path.is_symlink()),
+            "adHoc": "Signature=adhoc" in signature, "components": json.loads((resources / "notices/components.json").read_text()),
+            "binaries": records, "acceptance": "真实 USB、宿主、登录、完整 UI、干净机器与发行合规仍需独立验收"}
+
+
+def sign(app: Path, identity: str) -> None:
+    core = app / "Contents/Resources/pet-core/pet-core"
+    # 临时签名没有共同 Team ID，核心的库验证会拒绝包内 Python。
+    for path in binaries(app):
+        options = "0" if identity == "-" and path == core else "runtime"
+        arguments = ["/usr/bin/codesign", "--force", "--sign", identity, "--options", options]
+        if identity != "-":
+            arguments.append("--timestamp")
+        run(*arguments, str(path))
+    bundles = sorted(app.rglob("*.framework"), key=lambda path: len(path.parts), reverse=True)
+    for path in [*bundles, app]:
+        arguments = ["/usr/bin/codesign", "--force", "--sign", identity, "--options", "runtime"]
+        if identity != "-":
+            arguments.append("--timestamp")
+        run(*arguments, str(path))
+
+
+def package(app: Path, output: Path, identity: str, notary_profile: str | None) -> Path:
+    if identity != "-" and not identity.startswith("Developer ID Application:"):
+        raise ValueError("正式签名需要明确的 Developer ID Application 身份")
+    if notary_profile and identity == "-":
+        raise ValueError("临时签名不能公证")
+    output.mkdir(parents=True, exist_ok=True)
+    destination = Path(tempfile.mkdtemp(prefix="turing-", dir=output))
+    payload = destination / "payload"
+    payload.mkdir()
+    copied = payload / "Turing 桌宠.app"
+    shutil.copytree(app, copied, symlinks=True)
+    sign(copied, identity)
+    report = audit(copied)
+    subprocess.run([str(copied / "Contents/Resources/pet-core/pet-core"), "--help"],
+                   cwd=copied / "Contents/Resources", capture_output=True, timeout=30, check=True)
+    if notary_profile:
+        archive = destination / "notarization.zip"
+        run("/usr/bin/ditto", "-c", "-k", "--keepParent", str(copied), str(archive))
+        result = json.loads(run("/usr/bin/xcrun", "notarytool", "submit", str(archive), "--keychain-profile", notary_profile, "--wait", "--output-format", "json"))
+        if result.get("status") != "Accepted":
+            raise ValueError("Apple 未接受公证；保留构建结果以供检查")
+        run("/usr/bin/xcrun", "stapler", "staple", str(copied))
+        run("/usr/bin/xcrun", "stapler", "validate", str(copied))
+        run("/usr/sbin/spctl", "--assess", "--type", "execute", str(copied))
+        report = audit(copied)
+        report["notarized"] = True
+    report["coreLaunchChecked"] = True
+    (destination / "audit.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    (payload / "Applications").symlink_to("/Applications", target_is_directory=True)
+    suffix = "开发验收" if identity == "-" else "待验收"
+    dmg = destination / f"Turing桌宠-{report['version']}-arm64-{suffix}.dmg"
+    run("/usr/bin/hdiutil", "create", "-volname", "Turing 桌宠", "-srcfolder", str(payload), "-format", "UDZO", str(dmg))
+    run("/usr/bin/hdiutil", "verify", str(dmg))
+    return dmg
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="审计 App；--package 仅制作新的本地副本，不安装、不公开发布")
+    parser.add_argument("app", type=Path)
+    parser.add_argument("--package", action="store_true")
+    parser.add_argument("--output", type=Path, default=ROOT / "build/release")
+    parser.add_argument("--identity", default="-")
+    parser.add_argument("--notary-profile", help="显式提供才将 App 上传 Apple 公证；不要在命令行提供账户密码")
+    args = parser.parse_args()
+    try:
+        app = args.app.resolve(strict=True)
+        if args.package:
+            print(package(app, args.output, args.identity, args.notary_profile))
+            print("仅为本地待验收产物；未安装、未登记登录项、未公开发布。")
+        else:
+            if args.notary_profile or args.identity != "-":
+                raise ValueError("签名 / 公证选项只能与 --package 一起显式使用")
+            print(json.dumps(audit(app), ensure_ascii=False, indent=2))
+        return 0
+    except (ValueError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        print(f"包检查 / 本地构建失败：{exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
