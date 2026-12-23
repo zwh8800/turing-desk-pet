@@ -50,6 +50,26 @@ struct StartupTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
 
+        let defaults = UserDefaults.standard
+        let previousOnboarding = defaults.object(forKey: "onboardingFinished")
+        defaults.set(false, forKey: "onboardingFinished")
+        defer {
+            if let previousOnboarding {
+                defaults.set(previousOnboarding, forKey: "onboardingFinished")
+            } else {
+                defaults.removeObject(forKey: "onboardingFinished")
+            }
+        }
+        let onboarding = CoreSupervisor(arguments: ["startup-tests"], home: root.appendingPathComponent("onboarding"), legacyRunner: { _ in
+            preconditionFailure("设置窗口测试不应启动旧服务查询")
+        })
+        let settings = SettingsWindowController(supervisor: onboarding)
+        settings.open()
+        precondition(defaults.bool(forKey: "onboardingFinished"), "打开设置后仍未记录引导已展示，后续启动会再次自动弹出")
+        precondition(settings.window?.level == .normal, "设置窗口不应浮动在其他应用窗口之上")
+        settings.close()
+        print("设置窗口首次打开后记录引导已展示，后续启动不再自动弹出；窗口层级为普通窗口")
+
         var calls = 0
         let loaded = CoreSupervisor(arguments: ["startup-tests"], home: root.appendingPathComponent("loaded"), legacyRunner: { arguments in
             precondition(arguments == ["print", "gui/\(getuid())/\(LegacyMigration.label)"])

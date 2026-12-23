@@ -83,7 +83,8 @@ def test_interrupted_configuration(executable):
 def main():
     if not (CORE / "pet-core").is_file():
         raise SystemExit("请先运行 packaging/build.py 构建核心")
-    compiler = ["/usr/bin/xcrun", "swiftc", "-swift-version", "5"]
+    # SwiftUIMacros 的插件服务在部分受限环境里会被 sandbox-exec 拒绝；这里只编译本地测试代码。
+    compiler = ["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-disable-sandbox"]
     shared = [SOURCE / "CoreProtocol.swift", SOURCE / "InstanceLock.swift", SOURCE / "ConfigurationStore.swift"]
     protocol_tests = BUILD / "native-tests"
     run([*compiler, *shared, SOURCE / "HookInstaller.swift", TESTS / "HookTests.swift", TESTS / "main.swift", "-o", protocol_tests])

@@ -79,6 +79,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func openSettings() { settingsWindow.open() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 老版本可能在首次引导未完成时就被日常使用；已有数据目录说明引导早已展示过，
+        // 升级后不再补弹一次欢迎窗口。
+        if supervisor.previewDirectory == nil,
+           !UserDefaults.standard.bool(forKey: "onboardingFinished"),
+           FileManager.default.fileExists(atPath: supervisor.configuration.directory.path) {
+            UserDefaults.standard.set(true, forKey: "onboardingFinished")
+        }
         supervisor.start()
         if supervisor.state == .conflict || CommandLine.arguments.contains("--show-settings") ||
             (supervisor.previewDirectory == nil && !UserDefaults.standard.bool(forKey: "onboardingFinished")) {

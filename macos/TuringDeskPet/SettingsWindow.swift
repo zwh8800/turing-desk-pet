@@ -51,9 +51,11 @@ private final class SettingsWindow: NSWindow {
 @MainActor
 final class SettingsWindowController: NSWindowController {
     private let selection: SettingsSelection
+    private let preview: Bool
 
     init(supervisor: CoreSupervisor) {
-        let firstLaunch = supervisor.previewDirectory == nil && !UserDefaults.standard.bool(forKey: "onboardingFinished")
+        preview = supervisor.previewDirectory != nil
+        let firstLaunch = !preview && !UserDefaults.standard.bool(forKey: "onboardingFinished")
         let selection = SettingsSelection(page: firstLaunch ? .welcome : .overview)
         self.selection = selection
         let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 620),
@@ -71,6 +73,7 @@ final class SettingsWindowController: NSWindowController {
     required init?(coder: NSCoder) { nil }
 
     func open() {
+        if !preview { UserDefaults.standard.set(true, forKey: "onboardingFinished") }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
