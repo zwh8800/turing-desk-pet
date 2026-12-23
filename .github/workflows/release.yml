@@ -1,0 +1,65 @@
+name: 发布 DMG
+
+on:
+  push:
+    tags:
+      - "**"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 安装 Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: 检查 tag 与 Info.plist 版本一致
+        run: |
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' macos/TuringDeskPet/Info.plist)"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "$version" ]; then
+            echo "tag ${GITHUB_REF_NAME} 与 Info.plist 版本 ${version} 不一致" >&2
+            exit 1
+          fi
+
+      - name: 安装构建依赖
+        run: |
+          brew install libusb
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[packaging]'
+          python -m pip install -r packaging/requirements-build.txt
+
+      - name: 构建 Release App 和 DMG
+        run: |
+          python packaging/build.py --configuration Release
+          python packaging/release.py \
+            --package "build/DerivedData/Build/Products/Release/Turing 桌宠.app" \
+            --output build/release
+
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          dmg="$(find build/release -name '*.dmg' -type f)"
+          if [ -z "$dmg" ]; then
+            echo "未找到 DMG" >&2
+            exit 1
+          fi
+          shasum -a 256 "$dmg"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$dmg" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$dmg" \
+              --verify-tag \
+              --generate-notes \
+              --title "$GITHUB_REF_NAME" \
+              --notes "macOS 26 arm64 安装包。当前为 ad hoc 签名，未做 Developer ID 签名和 Apple 公证；首次打开可能需要到「系统设置 → 隐私与安全性」中放行。"
+          fi
