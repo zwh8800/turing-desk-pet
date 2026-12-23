@@ -127,6 +127,7 @@ def test_release_package_checks_signed_core_before_dmg(tmp_path, monkeypatch, lo
         assert not commands and not list(output.rglob("*.dmg"))
     else:
         dmg = release.package(app, output, "-", None)
+        assert dmg.name == "Turing桌宠-0.2.0-arm64.dmg"
         assert commands[0][1] == "create" and commands[1][1] == "verify"
         assert json.loads((dmg.parent / "audit.json").read_text())["coreLaunchChecked"] is True
 

@@ -181,15 +181,14 @@ def package(app: Path, output: Path, identity: str, notary_profile: str | None) 
     report["coreLaunchChecked"] = True
     (destination / "audit.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     (payload / "Applications").symlink_to("/Applications", target_is_directory=True)
-    suffix = "开发验收" if identity == "-" else "待验收"
-    dmg = destination / f"Turing桌宠-{report['version']}-arm64-{suffix}.dmg"
+    dmg = destination / f"Turing桌宠-{report['version']}-arm64.dmg"
     run("/usr/bin/hdiutil", "create", "-volname", "Turing 桌宠", "-srcfolder", str(payload), "-format", "UDZO", str(dmg))
     run("/usr/bin/hdiutil", "verify", str(dmg))
     return dmg
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="审计 App；--package 仅制作新的本地副本，不安装、不公开发布")
+    parser = argparse.ArgumentParser(description="审计 App；--package 仅制作 DMG，不安装、不登记登录项")
     parser.add_argument("app", type=Path)
     parser.add_argument("--package", action="store_true")
     parser.add_argument("--output", type=Path, default=ROOT / "build/release")
@@ -200,7 +199,7 @@ def main() -> int:
         app = args.app.resolve(strict=True)
         if args.package:
             print(package(app, args.output, args.identity, args.notary_profile))
-            print("仅为本地待验收产物；未安装、未登记登录项、未公开发布。")
+            print("DMG 已生成；未安装、未登记登录项。")
         else:
             if args.notary_profile or args.identity != "-":
                 raise ValueError("签名 / 公证选项只能与 --package 一起显式使用")
