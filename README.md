@@ -1,176 +1,117 @@
 # Turing 桌宠
 
-把一块 Turing Smart Screen 3.5"（480×320）USB 小屏变成电脑上的 AI 桌宠：DSH 和 Codex 在做什么、什么时候需要你处理、什么时候结束，都显示在桌面上。
+把 DSH 和 Codex 的任务状态放到桌边的一块小屏上。
 
-**阶段一：`petd` + 屏幕**、**阶段二：DSH Host 插件**与**阶段四：LaunchAgent** 已确认（真实会话交互与安装验收通过）。**阶段三：Codex hooks** 已实现并写入 `~/.codex/hooks.json`，待在 Codex 审核信任后完成真实交互验收。**阶段五：现实日期时间与天气**已实现，顶栏按方案 A 显示日期、星期、本地时间与天气，由 `petd` 的后台线程随登录刷新缓存。主屏锁屏或显示休眠时副屏自动关闭，解锁/亮屏后恢复当前画面。
+Turing 桌宠让一块 480×320 的 Turing 3.5 英寸 USB 屏常驻显示 AI 任务状态：正在执行什么、是否在等你批准或回答、是否完成或出错，不用反复切回 DSH 或 Codex 的窗口。配置通过原生 macOS 菜单栏应用完成，日常使用不需要手改配置文件。
 
-## 要解决的问题
+> **开发中**：当前版本 0.2.1 仅支持 macOS 26（Apple Silicon）。安装包使用 ad hoc 签名，尚未做 Apple Developer ID 签名和公证，首次打开可能需要在「系统设置 → 隐私与安全性」中放行。功能与界面仍可能调整。
 
-AI 任务常常跑很久，人离开窗口就不知道进展。这个桌宠：
+![工作中状态的内置橘猫和任务卡片](previews/working.png)
 
-- 通过 DSH 的 Host 插件、Codex 的用户级 hooks 获取执行情况；
-- 平时显示是否有任务在运行；
-- 任务结束、出错时弹提示；
-- 需要你批准工具调用或回答问题时一直提示，直到处理完。
+*内置橘猫的离线预览，不含顶栏的日期、时间与天气；更多画面见 [previews/](previews/)。*
 
-## 范围
+## 五种状态
 
-- 先支持 macOS；
-- 只支持当前这块 480×320 的 Turing 3.5" 屏（USB bulk，反向横屏）；
-- 只显示，不反向控制 DSH / Codex；
-- DSH / Codex 事件与屏幕内容只留在本机，不经网络；唯一联网的是 `petd` 的后台天气线程（向 ipip.net 取公网归属城市、向 Open-Meteo 查天气），不发送任何任务、会话或屏幕数据。
+| 状态 | 屏幕显示 | 说明 |
+| --- | --- | --- |
+| 空闲 | 桌宠休息，顶栏显示日期、时间与天气 | 没有正在进行的 DSH 或 Codex 任务 |
+| 工作中 | 桌宠工作，卡片显示任务标题 | 有任务正在执行 |
+| 等你处理 | 提示需要你的批准或回答 | 一直保留，直到你处理完 |
+| 已完成 | 显示完成提示 | 默认约 20 秒后回到空闲 |
+| 出错了 | 显示错误摘要 | 默认约 30 秒后回到空闲 |
 
-## 文档
+同一时间有多个任务运行时，卡片会逐行显示各任务的标题；超过 3 个后合并为「N 个任务进行中」。右上角标明来源是 DSH 还是 Codex。完成和失败的提醒时长可在设置中调整，任务标题也可以关闭。
 
-- [技术方案](docs/technical-design.md)
-- [架构图](docs/architecture.svg)
-- [界面草图](docs/ui-layout.svg)
+## 主要功能
 
-## 目录
+- **菜单栏应用**：常驻 macOS 菜单栏，不占 Dock；首次启动有引导，设置窗口包含开始使用、概览、屏幕、桌宠、天气、Agent 接入、通用、旧版迁移、诊断与关于九页，可在窗口内用 ⌘1–⌘9 切换。菜单里可以直接暂停或恢复副屏、切换亮度、切换最近使用的桌宠、开关主屏休眠跟随、刷新天气和重启核心。
+- **屏幕显示**：亮度可在 0–100% 之间调整，菜单提供 25%、50%、75%、100% 预设。任务或文案变化时整屏重绘；同一画面下，开启动画后只在桌宠区域播放动画，每秒最多 1 帧。
+- **桌宠与素材**：内置一只橘猫；也可以浏览和下载第三方 [Petdex](https://github.com/crafter-station/petdex) 公共目录里的素材，或导入本地的目录、`pet.json`、zip 压缩包。导入和下载的素材由应用统一管理，支持五种状态的动画与 1×、Retina 2× 预览；某个状态缺少动画时会回退到空闲状态的帧。
+- **天气**：可在设置中关闭。自动模式根据公网 IP 判断所在城市，也可以搜索并指定城市；自定义城市时不会用 IP 定位。每 10 分钟刷新一次，网络失败时会保留上一次的天气，不影响桌宠和其他状态显示。
+- **自动关屏**：系统锁屏时关闭副屏并释放 USB 设备，解锁后恢复显示；主屏休眠和亮起时也可以自动跟随。锁屏期间仍会接收任务事件，只是不写屏。
+- **登录项与旧版迁移**：可在「通用」中把应用登记为登录项；如果之前通过 LaunchAgent 运行过旧版，可在「旧版迁移」中迁移或恢复，不会改动其他 LaunchAgent。
 
-```text
-pet/          Python 常驻服务：协议、状态机、渲染、屏幕驱动、假事件 CLI
-dsh-plugin/   DSH Host 插件
-codex-hooks/  Codex hook 适配入口与 hooks.json 合并安装
-launchd/      LaunchAgent 安装、卸载脚本与 Turing 桌宠.app 后台包装器
-assets/       桌宠素材
-docs/         方案与图
-tests/        单测与集成测试
-previews/     五种状态的离线 PNG 预览
-```
+## 安装
 
-## 本地运行（阶段一）
+### 需要
 
-需要 Python 3.12+、`libusb`，并插好 Turing 3.5" 屏。
+- macOS 26，Apple Silicon（arm64）
+- 一块 Turing Smart Screen 3.5 英寸 USB 屏（480×320，VID:PID `1a86:5722`）。目前只适配这一款屏幕。
+
+### 安装包
+
+从 [GitHub Releases](https://github.com/zwh8800/turing-desk-pet/releases) 下载 `TuringDeskPet-<版本>-arm64.dmg`，打开后把「Turing 桌宠」拖进「Applications」。当前提供的是开发构建；如果系统阻止打开，请到「系统设置 → 隐私与安全性」中允许运行。
+
+### 首次使用
+
+1. 连接 Turing 屏幕并打开应用。菜单栏会出现图标，按引导完成设置；需要开机自动启动时，在「通用」中登记登录项。
+2. 在「桌宠」中选择内置橘猫、Petdex 目录里的素材，或导入自己的 Petdex 素材。
+3. 在「Agent 接入」中按提示连接 DSH 和 Codex，详见下一节。
+
+安装版自带运行所需的 Python 核心和依赖库，不需要另外安装 Python、Homebrew 或 Node.js。
+
+## 连接 DSH 与 Codex
+
+Turing 桌宠只观察状态，不会替你批准操作、回答问题或改变 DSH 或 Codex 的行为。目前支持 DSH 和 Codex：
+
+- **DSH**：在「Agent 接入」中准备插件，再通过 DSH 的官方插件安装流程安装并启用。插件只监听顶层会话的工作和等待状态。
+- **Codex**：在「Agent 接入」中合并安装本项目的 hooks。安装时会保留你已有的 hooks，也不会改动 `notify` 设置；移除时只删除本项目添加的条目。装好后还需要在 Codex 的「设置 → Hooks」或 `/hooks` 中审核并信任这些 hooks，Codex 才会执行它们。
+
+## 隐私与联网
+
+- **任务信息留在本机**：DSH 和 Codex 的事件只在本机传给屏幕核心，不发送到网络。接入组件只传递显示状态所需的会话、轮次、任务标题等短信息，不转发提示词、工具参数、模型回复或工具输出；任务标题不会写入日志，也不会改变 DSH 或 Codex 的审批与执行结果。
+- **会联网的两项功能**：
+  - 天气：开启后访问 `myip.ipip.net` 判断所在城市，再向 Open-Meteo 查询天气；自定义城市时不查询 IP。自动模式不保存 IP 或坐标，天气功能可以完全关闭。
+  - Petdex：你浏览目录、加载缩略图和下载素材时会访问 Petdex 相关服务。和普通网络请求一样，对方能看到你的 IP 等常规请求信息。
+- **诊断导出**：在「诊断与关于」中可以导出排查问题的文件，导出内容会按白名单做脱敏，不包含任务标题或对话内容。
+
+项目没有账号系统，也没有使用统计或遥测。第三方桌宠素材不随本仓库分发；使用、修改或再分发前，请查看素材卡片上标明的作者和许可。
+
+## 参与开发
+
+需要 macOS 26（arm64）、完整的 Xcode、Homebrew 提供的 `libusb`、Python 3.12+ 和 Node.js 20+。
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e '.[dev]'
+.venv/bin/python -m pip install -e '.[dev,packaging]'
+.venv/bin/python -m pip install -r packaging/requirements-build.txt
 
-# 终端 A：启动 daemon（唯一打开屏幕的进程）
-.venv/bin/python -m pet.daemon
-
-# 终端 B：用假事件翻页（默认来源 dsh，可用 --source codex）
-.venv/bin/python -m pet.fake_events working
-.venv/bin/python -m pet.fake_events waiting
-.venv/bin/python -m pet.fake_events done
-.venv/bin/python -m pet.fake_events failed
+# 构建核心与原生应用（默认 Debug）
+.venv/bin/python packaging/build.py
 ```
 
-- `working` / `waiting` / `done` / `failed` 都是自包含的演示场景；`done` 会先清掉同来源的演示等待请求。
-- 等待状态不会自动消失；`done` / `failed` 提醒按 TTL（20 s / 30 s）回到空闲。`idle` 只清理演示会话与等待，不强制清掉已完成的提醒。
-- 屏幕不可用时 daemon 仍会接收事件并在 5 s 后重试；事件与协议定义见[技术方案](docs/technical-design.md)。
-
-### 亮度与桌宠素材
+产物位于 `build/DerivedData/Build/Products/Debug/Turing 桌宠.app`。构建只写仓库里的 `build/`，不会安装应用，也不会修改 DSH 或 Codex 的配置。打包依赖的锁定版本见 `packaging/requirements-build.txt`。
 
 ```bash
-# 亮度 0–100，默认 100%
-.venv/bin/python -m pet.daemon --brightness 60
+# Python 核心与流程测试
+.venv/bin/python -m pytest
 
-# 换成本地 Petdex 素材（v1/v2 网格图、v3 atlas，目录或 zip 压缩包）
-.venv/bin/python -m pet.daemon --pet ~/.codex/pets/boba
-.venv/bin/python -m pet.daemon --pet ~/Downloads/abg.zip
+# DSH 插件测试
+npm --prefix dsh-plugin test
 
-# 查看参数说明
-.venv/bin/python -m pet.daemon --help
+# macOS 原生应用测试
+.venv/bin/python macos/Tests/run.py
 ```
 
-- 不传 `--pet` 时使用内置橘猫。
-- 支持 Petdex 旧版 8×9 / 8×11 网格和 v3 `atlas`；同场景按 1 fps 播放当前状态的帧序列（缺失状态回退 `idle` 的帧序列），单帧状态保持静止。
-- 刷新策略：状态或文案变化时整屏重绘（本机实测约 1.9 秒），之后每秒只发送桌宠局部矩形（约占屏幕 18–24% 像素，实测约 0.45 秒）；不按 token 刷新，不做更高频动画。
-- 工作中有 2–3 个任务同时进行时，卡片逐行显示各自的任务标题；超过 3 个才汇总显示「N 个任务进行中」。
-- `--pet` 指向含 `pet.json` 和精灵图的本地目录、`pet.json` 文件或 zip 压缩包（压缩包内可直接放这两个文件，也可只套一层目录）；zip 支持 v1/v2/v3 图集，只在临时目录解压读取，拒绝绝对路径、上跳路径和网络 URL，`petd` 不下载素材。可用 [Petdex CLI](https://github.com/crafter-station/petdex) 自行安装，例如 `npx petdex install boba` 后传入 `~/.codex/pets/boba`。第三方素材不随本仓库分发，请自行确认授权。
-- 素材校验失败时 `petd` 会给出中文原因并退出（返回码 1），不会带着坏素材启动。
-- 弹窗/提醒 TTL 等内部常量集中在 `pet/config.py`，不做图形配置。
+天气、HiDPI 预览等界面专项测试需要已解锁的图形会话，用法见 [macos/Tests/ui/README.md](macos/Tests/ui/README.md)。
 
-离线预览与测试：
+主要目录：
 
-```bash
-.venv/bin/pytest
-ls previews/   # idle / working / waiting / done / failed
-```
+- `macos/`：原生菜单栏应用、Swift 测试和 Codex 适配器 `PetHook`
+- `pet/`：本地核心，负责事件状态机、画面渲染、天气缓存和 USB 屏幕驱动
+- `dsh-plugin/`：DSH Host 插件
+- `codex-hooks/`：旧版 Python Codex hook 与 hooks.json 安装器
+- `packaging/`：核心打包、签名检查、DMG 生成
+- `launchd/`：旧版 LaunchAgent 安装/卸载与迁移参考
+- `docs/`、`previews/`：设计文档、架构图和离线预览
 
-## DSH Host 插件（阶段二）
+更多资料：
 
-插件把 DSH 顶层会话的轮次状态和请求等待状态发到 `petd` 的 Unix socket；不读取消息正文，不改变审批或回答结果。它只运行在 Host 端，没有前端页面。
+- [原生 macOS 应用设计与架构](docs/macos-app-design.md)（[架构图](docs/macos-app-architecture.svg)）
+- [核心技术方案](docs/technical-design.md)（[架构图](docs/architecture.svg)、[屏幕布局草图](docs/ui-layout.svg)）
 
-```bash
-cd dsh-plugin
-npm test       # Node 内置测试运行器，无第三方依赖
-```
+## 许可证
 
-- 包名 `dsh-turing-desk-pet`，已通过 DSH 插件安装流程以本地目录链接到 `web` profile；安装状态为 active。
-- 真实会话验收已通过：普通回合、人工审批、`ask_user_question`，以及自动允许/拒绝不亮等待提示。实现细节见[技术方案](docs/technical-design.md#51-dsh-host-插件)。
+除另有说明的第三方内容外，本仓库原创的代码、界面、文档和内置橘猫素材采用 [MIT 许可证](LICENSE)，版权归 wastecat 所有。
 
-## Codex hooks（阶段三）
-
-适配器把 Codex 顶层会话的轮次状态、审批等待状态发到 `petd`；只读 stdin JSON 的白名单字段（`session_id`、`turn_id`、`cwd`、`tool_name`），不转发 prompt、工具参数、回复正文或工具输出，不改审批结果。会话标题从 `$CODEX_HOME/session_index.jsonl`（默认 `~/.codex/session_index.jsonl`）按 `session_id` 取 `thread_name`，取不到时回退工作目录名。
-
-```bash
-# 合并安装到 ~/.codex/hooks.json（保留已有 hooks）
-.venv/bin/python codex-hooks/install.py install
-
-# 移除本项目条目
-.venv/bin/python codex-hooks/install.py uninstall
-
-# 单独运行适配与安装测试；全量 254 个测试也可用 .venv/bin/pytest
-.venv/bin/pytest tests/test_codex_hooks.py
-```
-
-- 2026-12-20 已安装六类事件：`UserPromptSubmit`、`PermissionRequest`、`PostToolUse`、`Stop`、`Interrupt`、`SessionEnd`；`SessionEnd` 同步（不写 `async`），其余五个 `async: true`。命令使用本仓库 `.venv/bin/python` 与 `codex-hooks/hook.py` 的绝对路径。安装器原子写回 0600 文件，不改 `~/.codex/config.toml` 的 `notify`。
-- **下一步由用户在 Codex 的「设置 → Hooks」或 CLI `/hooks` 中审核并信任**；未信任时 Codex 不会运行 hooks，这是预期行为。
-- 已用内置 Codex CLI 在临时 `CODEX_HOME` 做真实输入探针：`UserPromptSubmit`、`PostToolUse`、`Stop`（同步探针）、`SessionEnd` 的字段与适配器一致。注意一次性 `codex exec` 退出时会取消尚未完成的异步 `Stop`，所以按原方案除 `SessionEnd` 外保持异步时，`codex exec` 的「本轮结束」提醒可能被 `SessionEnd` 清场替代；交互式 CLI 与桌面端的结束提醒待信任后验收。还需在交互式会话验收人工审批 `PermissionRequest`、`Interrupt` 和等待提示清除时机。
-- 实现与验证细节见[技术方案](docs/technical-design.md#52-codex-用户级-hooks)。
-
-## LaunchAgent（阶段四）
-
-```bash
-# 生成/更新 plist、设置登录启动并立即加载（省略 --pet 时使用内置橘猫）
-.venv/bin/python launchd/install.py install
-.venv/bin/python launchd/install.py install --pet ~/Downloads/abg.zip
-
-# 停止、取消登录启动并删除 plist（保留日志和状态目录）
-.venv/bin/python launchd/install.py uninstall
-
-# 查看状态与日志
-launchctl print gui/$(id -u)/com.turing-desk-pet.daemon
-tail -f ~/Library/Logs/turing-desk-pet/petd.err.log
-```
-
-- 安装器只写 `~/Library/LaunchAgents/com.turing-desk-pet.daemon.plist`，设置 `RunAtLoad` / `KeepAlive`，工作目录为本仓库，日志写到 `~/Library/Logs/turing-desk-pet/`（`petd.log` / `petd.err.log`）；不会改旧的 `com.turing.screen.off`。安装时先 `bootout` 再 `bootstrap`（旧作业释放前 `bootstrap` 可能返回 EIO，最多重试 40 次、每次间隔 0.25 秒），重复执行即可升级参数；安装前会校验素材，并拒绝覆盖 Label 不同的 plist。
-- `ProgramArguments` 指向 `launchd/Turing 桌宠.app/Contents/MacOS/TuringDeskPet`：无 Dock 图标的最小后台 `.app` 包装器（`LSUIElement`，带图标与直观中文名），启动脚本 `exec` 项目 `.venv/bin/python -m pet.daemon`（带安装时的 `--pet` 参数）。系统「登录项与扩展」里显示的是 `Turing 桌宠` 和图标，而不是 `python`。
-- 本机当前已安装并运行，启动参数为 `--pet ~/Downloads/abg.zip`（ABG 素材，第三方文件不入库）。LaunchAgent 运行时不要再手动启动第二个 `pet.daemon`：屏幕只有一个写者；需要手动调试时先 `uninstall` 或 `launchctl bootout`。
-- 安装/卸载逻辑有临时目录和假 `launchctl` 单测；本机用 `launchctl print`、日志「屏幕已连接」、0600 socket 与 `sfltool dumpbtm` 确认运行。
-
-## 日期时间与天气（阶段五）
-
-顶栏自左向右是品牌、`12月21日 周一`、`01:25`（深青粗体）、细分隔线、天气线性图标与「晴 -7°」、右下来源 badge；布局为确认过的方案 A。时间取本机本地时区，跨整分钟自动整屏刷新一次（不按秒刷新）。
-
-```bash
-# 运行日期时间/天气、渲染与守护流程测试
-.venv/bin/pytest tests/test_weather.py tests/test_header.py tests/test_daemon.py tests/test_render.py
-```
-
-- 天气由 `petd` 的后台线程刷新：随服务启动立即获取一次，之后每 10 分钟向 `myip.ipip.net` 取归属城市，再通过 Open-Meteo 查城市坐标与当前天气，单次请求超时 5 秒；请求不携带任何 DSH / Codex 数据。不会等待网络返回才服务事件或刷屏；失败只记去重日志、保留旧缓存，不影响桌宠。
-- 缓存为 `~/Library/Application Support/turing-desk-pet/weather.json`（0600，原子写入），只含城市、天气短文案、类别、温度与获取时间，不保存公网 IP 或坐标；TTL 2 小时，缺失/过期/损坏显示 `unknown` 图标与「天气 --」。
-- `petd` 主循环只读本机时钟与天气缓存；后台线程更新缓存或跨整分钟时立即唤醒一次整屏，不增加或打断 1 fps 局部动画。天气刷新只在 `petd` 内，不需要也不应再运行第二个服务。
-
-## 锁屏与主屏休眠
-
-- `petd` 每轮读取当前图形会话的 `CGSSessionScreenIsLocked` 和主屏 `CGDisplayIsAsleep`（最多 1 秒检查一次，不依赖系统通知）。主屏锁屏或显示休眠时发送 `ScreenOff`（108）并关闭 USB 句柄；解锁且主屏亮屏后重新打开、初始化并整屏显示最新状态。
-- 锁屏期间仍接收 DSH / Codex 事件、更新状态和天气缓存，只是不写屏；启动时已锁屏或休眠不会打开副屏。状态读取失败按锁屏处理，只记去重日志，不退出 daemon。
-
-```bash
-# 运行锁屏状态、屏幕驱动与守护流程测试
-.venv/bin/pytest tests/test_screen_state.py tests/test_display.py tests/test_daemon.py
-```
-
-## 状态
-
-- [x] 技术方案
-- [x] 阶段一：`petd` + 屏幕（协议、状态机、渲染、驱动、假事件 CLI、测试）
-- [x] 阶段二：DSH 插件（真实会话交互验收通过）
-- [ ] 阶段三：Codex hooks（已实现并安装，待信任后做交互式 CLI/桌面验收）
-- [x] 阶段四：LaunchAgent 与安装（真实安装与后台显示名确认）
-- [ ] 阶段五：现实日期时间与天气（已实现、测试与安装，待确认）
-- [ ] 锁屏/主屏休眠自动开关副屏（已实现、单测通过，待真机验收确认）
+从 Petdex 下载或自行导入的第三方桌宠素材不适用 MIT，仍遵循原作者或其许可；随安装包分发的 Python、Pillow、numpy、pyusb、libusb 等组件继续遵循各自许可证，可在应用的「诊断与关于 → 查看随包依赖许可」中查看。
