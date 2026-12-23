@@ -151,7 +151,7 @@ private struct CoreMenu: View {
             NSApp.activate(ignoringOtherApps: true)
             NSApp.orderFrontStandardAboutPanel(options: [
                 .applicationName: "Turing 桌宠",
-                .applicationVersion: "0.2.0",
+                .applicationVersion: "0.2.1",
             ])
         }
         Divider()
