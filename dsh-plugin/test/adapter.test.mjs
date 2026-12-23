@@ -110,7 +110,7 @@ test("turn/start 只发必要元数据，不带 prompt 与无关字段", () => {
   });
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0], {
-    v: 1,
+    v: 2,
     source: "dsh",
     event: "turn.started",
     session_id: "s1",
@@ -146,7 +146,7 @@ test("忽略子会话、side 会话以及无 turn id 的轮次事件", () => {
   adapter.dispose();
 });
 
-test("轮次结束原因全部映射到 v1 结果", () => {
+test("轮次结束原因全部映射到 v2 结果", () => {
   const { adapter, sent } = makeAdapter();
   const session = topSession();
   const ends = [
@@ -235,6 +235,61 @@ test("旧标题快照优先，服务抛错不影响宿主", () => {
   adapter.dispose();
 });
 
+test("session/title 只给已跟踪的顶层会话发送标题更新", () => {
+  let currentTitle = null;
+  const { adapter, sent } = makeAdapter({
+    getTitle: () => (currentTitle === null ? undefined : { title: currentTitle }),
+  });
+  const session = topSession();
+  adapter.onSessionEvent(session, {
+    type: "session/title",
+    data: { title: "早到的标题", messageSeqs: [7], source: { kind: "fallback" } },
+  });
+  assert.equal(sent.length, 0);
+
+  adapter.onSessionEvent(session, { type: "turn/start", data: { turn: "t1" } });
+  assert.equal(sent[0].title, "project");
+  sent.length = 0;
+
+  currentTitle = "AI 标题";
+  adapter.onSessionEvent(session, {
+    type: "session/title",
+    data: {
+      title: `  ${currentTitle}\n`,
+      messageSeqs: [11],
+      source: { kind: "provider", provider: "private-provider" },
+      prompt: "私密内容",
+    },
+  });
+  assert.deepEqual(sent[0], {
+    v: 2,
+    source: "dsh",
+    event: "session.updated",
+    session_id: "s1",
+    at: 1760000000000,
+    cwd: "/Users/me/code/project",
+    title: "AI 标题",
+  });
+  assert.ok(!JSON.stringify(sent[0]).includes("私密"));
+  assert.ok(!("turn_id" in sent[0]));
+
+  adapter.onSessionEvent(session, { type: "session/title", data: { title: "  \n" } });
+  adapter.onSessionEvent(topSession("unknown"), { type: "session/title", data: { title: "不认识" } });
+  adapter.onSessionEvent(topSession("child", { parentSession: "s1" }), {
+    type: "session/title",
+    data: { title: "子会话" },
+  });
+  assert.equal(sent.length, 1);
+
+  adapter.onSessionEvent(session, {
+    type: "turn/end",
+    data: { turn: "t1", reason: { kind: "completed" } },
+  });
+  assert.equal(sent[1].event, "turn.finished");
+  assert.equal(sent[1].title, "AI 标题");
+  adapter.dispose();
+});
+
 test("agent/disposed 只结束已跟踪的会话，并且只发一次", () => {
   const { adapter, sent } = makeAdapter();
   adapter.onAgentDisposed({ agent: { id: "unknown" } });
@@ -306,7 +361,7 @@ test("审批等待 500ms 才通知，并带工具名与本地化原因", () => {
   assert.equal(sent.length, 0);
   assert.equal(timers.fireNext(), true);
   assert.deepEqual(sent[0], {
-    v: 1,
+    v: 2,
     source: "dsh",
     event: "input.waiting",
     session_id: "s1",

@@ -66,7 +66,7 @@ def test_user_prompt_started_and_only_safe_metadata():
         payload("UserPromptSubmit", prompt="TOP-SECRET-PROMPT"), 1760000000123
     )
     assert event == {
-        "v": 1,
+        "v": 2,
         "source": "codex",
         "event": "turn.started",
         "session_id": "sess-1",
@@ -134,7 +134,7 @@ def test_permission_request_has_no_tool_input_or_decision():
         1760000000200,
     )
     assert event == {
-        "v": 1,
+        "v": 2,
         "source": "codex",
         "event": "input.waiting",
         "session_id": "sess-1",
@@ -165,7 +165,7 @@ def test_stop_ends_without_claiming_success_or_message():
         5,
     )
     assert event == {
-        "v": 1,
+        "v": 2,
         "source": "codex",
         "event": "turn.finished",
         "session_id": "sess-1",

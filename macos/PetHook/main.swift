@@ -70,7 +70,7 @@ func translate(_ payload: Any, at: Int64) -> [String: Any]? {
           let event = events[kind], let session = clipped(payload["session_id"], 256) else { return nil }
     let turn = clipped(payload["turn_id"], 256)
     guard kind == "SessionEnd" || turn != nil else { return nil }
-    var result: [String: Any] = ["v": 1, "source": "codex", "event": event, "session_id": session, "at": at]
+    var result: [String: Any] = ["v": 2, "source": "codex", "event": event, "session_id": session, "at": at]
     if kind != "SessionEnd", let turn { result["turn_id"] = turn }
     let cwd = clipped(payload["cwd"], 1024)
     if let cwd { result["cwd"] = cwd }

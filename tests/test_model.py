@@ -63,6 +63,57 @@ def test_title_falls_back_to_short_session_id() -> None:
     assert len(scene.title) == 8
 
 
+def test_session_updated_retitles_working_session_only() -> None:
+    model = make_model()
+    scene = start(model, cwd="/Users/me/projects/demo")
+    assert scene.title == "demo"
+
+    scene = model.handle(ev("session.updated", title="修复登录", at=T0 + 10), T0 + 10)
+    assert scene.kind is SceneKind.WORKING
+    assert scene.title == "修复登录"
+
+    # 后续轮次事件没带标题，也保持已经更新的显式标题。
+    scene = start(model, tid="turn-2", at=T0 + 20, cwd="/Users/me/projects/other")
+    assert scene.kind is SceneKind.WORKING
+    assert scene.title == "修复登录"
+
+    scene = model.handle(ev("session.updated", sid="ghost", title="幽灵", at=T0 + 30), T0 + 30)
+    assert scene.kind is SceneKind.WORKING
+    assert scene.title == "修复登录"
+
+
+def test_session_updated_retitles_waiting_without_changing_pending() -> None:
+    model = make_model()
+    start(model, at=T0)
+    assert waiting(model, at=T0 + 10).kind is SceneKind.WAITING
+
+    scene = model.handle(ev("session.updated", title="等一下", at=T0 + 20), T0 + 20)
+    assert scene.kind is SceneKind.WAITING
+    assert scene.title == "等一下"
+
+    resolved = model.handle(ev("input.resolved", at=T0 + 30, request_id="req-1"), T0 + 30)
+    assert resolved.kind is SceneKind.WORKING
+    assert resolved.title == "等一下"
+
+
+def test_session_updated_retitles_displayed_and_queued_done_reminders() -> None:
+    model = make_model()
+    start(model, sid="a", at=T0)
+    assert finish(model, sid="a", at=T0 + 100).title == "a"
+    start(model, sid="b", at=T0 + 200)
+    finish(model, sid="b", at=T0 + 300)
+
+    scene = model.handle(ev("session.updated", sid="a", title="完成 A", at=T0 + 400), T0 + 400)
+    assert scene.kind is SceneKind.DONE
+    assert scene.title == "完成 A"
+
+    scene = model.handle(ev("session.updated", sid="b", title="排队 B", at=T0 + 500), T0 + 500)
+    assert scene.title == "完成 A"
+    scene = model.advance(T0 + 100 + 20_000)
+    assert scene.kind is SceneKind.DONE
+    assert scene.title == "排队 B"
+
+
 def test_progress_for_unknown_or_other_turn_is_ignored() -> None:
     model = make_model()
     scene = model.handle(ev("turn.progress", sid="ghost", tid="turn-1", title="幽灵", at=T0), T0)

@@ -4,7 +4,7 @@ import path from "node:path";
 
 export const name = "turing-desk-pet";
 
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 const SOCKET_MAX_LINE_BYTES = 16 * 1024;
 const CONNECT_TIMEOUT_MS = 100;
 const GRACE_MS = 500;
@@ -189,9 +189,20 @@ export class DeskPetAdapter {
   onSessionEvent(session, event) {
     if (this.disposed) return;
     try {
+      const data = event?.data ?? {};
+      if (event?.type === "session/title") {
+        if (!isTopLevel(session)) return;
+        const sessionId = clip(session?.id, MAX_SESSION_ID);
+        const info = this.sessions.get(sessionId);
+        if (!info) return;
+        const title = clip(data.title, MAX_TITLE);
+        if (!title) return;
+        info.title = title;
+        this._emit("session.updated", info);
+        return;
+      }
       const info = this._metadata(session);
       if (!info) return;
-      const data = event?.data ?? {};
       if (event?.type === "turn/start") {
         const turnId = clip(data.turn, MAX_TURN_ID);
         if (!turnId) return;

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_LINE_BYTES = 16 * 1024
 MAX_SESSION_ID = 256
 MAX_TURN_ID = 256
@@ -87,7 +87,7 @@ def _permission_request_id(session_id: str, turn_id: str) -> str:
 
 
 def translate(payload: Any, now_ms: int) -> dict[str, Any] | None:
-    """把一个 Codex hook 输入转成协议 v1 事件；不合法就返回 None。"""
+    """把一个 Codex hook 输入转成协议 v2 事件；不合法就返回 None。"""
 
     if not isinstance(payload, dict):
         return None

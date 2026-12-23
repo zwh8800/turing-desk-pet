@@ -1,4 +1,4 @@
-"""协议 v1：合法消息往返、严格校验与文本清洗。"""
+"""协议 v2：合法消息往返、严格校验与文本清洗。"""
 
 from __future__ import annotations
 
@@ -37,16 +37,17 @@ def decode_wire(wire: dict) -> Event:
 @pytest.mark.parametrize(
     "event",
     [
-        Event(v=1, source="dsh", event="turn.started", session_id="s1", at=0, turn_id="t1", cwd="/a/项目", title="修复登录"),
-        Event(v=1, source="codex", event="turn.progress", session_id="s1", at=1, turn_id="t1", summary="运行测试"),
-        Event(v=1, source="dsh", event="input.waiting", session_id="s1", at=2, turn_id="t1", request_id="r1", request_kind="approval", tool="bash", summary="允许运行 shell 吗？"),
-        Event(v=1, source="codex", event="input.waiting", session_id="s1", at=3, request_id="r2", request_kind="question", summary="要继续吗？"),
-        Event(v=1, source="dsh", event="input.resolved", session_id="s1", at=4, request_id="r1"),
-        Event(v=1, source="dsh", event="turn.finished", session_id="s1", at=5, turn_id="t1", result="completed", summary="已修复"),
-        Event(v=1, source="codex", event="turn.finished", session_id="s1", at=6, turn_id="t1", result="blocked"),
-        Event(v=1, source="codex", event="turn.failed", session_id="s1", at=7, turn_id="t1", error_code="rate_limit", summary="额度不足"),
-        Event(v=1, source="dsh", event="turn.interrupted", session_id="s1", at=8, turn_id="t1"),
-        Event(v=1, source="dsh", event="session.ended", session_id="s1", at=9),
+        Event(v=PROTOCOL_VERSION, source="dsh", event="turn.started", session_id="s1", at=0, turn_id="t1", cwd="/a/项目", title="修复登录"),
+        Event(v=PROTOCOL_VERSION, source="codex", event="turn.progress", session_id="s1", at=1, turn_id="t1", summary="运行测试"),
+        Event(v=PROTOCOL_VERSION, source="dsh", event="input.waiting", session_id="s1", at=2, turn_id="t1", request_id="r1", request_kind="approval", tool="bash", summary="允许运行 shell 吗？"),
+        Event(v=PROTOCOL_VERSION, source="codex", event="input.waiting", session_id="s1", at=3, request_id="r2", request_kind="question", summary="要继续吗？"),
+        Event(v=PROTOCOL_VERSION, source="dsh", event="input.resolved", session_id="s1", at=4, request_id="r1"),
+        Event(v=PROTOCOL_VERSION, source="dsh", event="turn.finished", session_id="s1", at=5, turn_id="t1", result="completed", summary="已修复"),
+        Event(v=PROTOCOL_VERSION, source="codex", event="turn.finished", session_id="s1", at=6, turn_id="t1", result="blocked"),
+        Event(v=PROTOCOL_VERSION, source="codex", event="turn.failed", session_id="s1", at=7, turn_id="t1", error_code="rate_limit", summary="额度不足"),
+        Event(v=PROTOCOL_VERSION, source="dsh", event="turn.interrupted", session_id="s1", at=8, turn_id="t1"),
+        Event(v=PROTOCOL_VERSION, source="dsh", event="session.updated", session_id="s1", at=9, title="新标题"),
+        Event(v=PROTOCOL_VERSION, source="dsh", event="session.ended", session_id="s1", at=10),
     ],
 )
 def test_encode_decode_roundtrip(event: Event) -> None:
@@ -58,17 +59,17 @@ def test_encode_decode_roundtrip(event: Event) -> None:
 
 
 def test_encode_keeps_utf8_text_and_uses_detail_for_detail_fields() -> None:
-    event = Event(v=1, source="dsh", event="input.waiting", session_id="s1", at=2, request_id="r1", request_kind="approval", tool="bash", summary="允许吗？")
+    event = Event(v=PROTOCOL_VERSION, source="dsh", event="input.waiting", session_id="s1", at=2, request_id="r1", request_kind="approval", tool="bash", summary="允许吗？")
     encoded = encode_event(event)
     assert "允许吗？".encode("utf-8") in encoded
     wire = json.loads(encoded)
     assert wire["detail"] == {"request_kind": "approval", "tool": "bash"}
     assert "request_kind" not in wire
-    assert wire["v"] == 1
+    assert wire["v"] == 2
 
 
-def test_protocol_version_is_one() -> None:
-    assert PROTOCOL_VERSION == 1
+def test_protocol_version_is_two() -> None:
+    assert PROTOCOL_VERSION == 2
 
 
 def test_optional_fields_extra_fields_and_empty_strings() -> None:
@@ -110,7 +111,7 @@ def test_non_text_input_rejected() -> None:
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"v": 2},
+        {"v": 1},
         {"v": "1"},
         {"v": True},
         {"v": 1.0},
@@ -149,7 +150,7 @@ def test_rejects_invalid_envelope_fields(overrides: dict) -> None:
 
 def test_unknown_version_and_event_are_distinct_errors_without_raw_text() -> None:
     with pytest.raises(ProtocolError, match="不支持的协议版本"):
-        decode_wire(base(v=2))
+        decode_wire(base(v=1))
     with pytest.raises(ProtocolError, match="未知事件"):
         decode_wire(base(event="secret.event"))
     with pytest.raises(ProtocolError) as info:
@@ -171,6 +172,8 @@ def test_unknown_version_and_event_are_distinct_errors_without_raw_text() -> Non
         ("input.waiting", {"request_id": "r1", "detail": []}),
         ("input.waiting", {"request_id": "r1", "detail": {"request_kind": "approval", "tool": "t" * 129}}),
         ("input.resolved", {"request_id": None}),
+        ("session.updated", {"title": None}),
+        ("session.updated", {"title": ""}),
         ("turn.finished", {"detail": {"result": "success"}}),
         ("turn.finished", {"detail": {"result": None}}),
         ("turn.failed", {"detail": {"error_code": "e" * 129}}),

@@ -6,7 +6,7 @@ from pet.protocol import EVENT_TYPES, PROTOCOL_VERSION, TURN_REQUIRED_EVENTS, Ev
 
 
 def ev(kind: str, *, sid: str = "session-1", tid: str | None = None, at: int = 1_000, **fields):
-    """构造一条合法的 v1 事件，未给出的必填字段使用稳定默认值。"""
+    """构造一条合法的 v2 事件，未给出的必填字段使用稳定默认值。"""
 
     assert kind in EVENT_TYPES
     if tid is None and kind in TURN_REQUIRED_EVENTS:

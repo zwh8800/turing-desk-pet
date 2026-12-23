@@ -132,7 +132,7 @@ turing-desk-pet/
 
 ```json
 {
-  "v": 1,
+  "v": 2,
   "source": "dsh",
   "event": "input.waiting",
   "session_id": "abc123",
@@ -148,7 +148,7 @@ turing-desk-pet/
 
 | 字段 | 必须 | 说明 |
 | --- | --- | --- |
-| `v` | 是 | 协议版本，当前 `1`。daemon 安静忽略不认识的版本 |
+| `v` | 是 | 协议版本，当前 `2`。daemon 安静忽略不认识的版本 |
 | `source` | 是 | `dsh` 或 `codex`；daemon 用 `(source, session_id)` 作为会话键 |
 | `event` | 是 | 见 4.3 |
 | `session_id` | 是 | 宿主的会话 id（字符串） |
@@ -156,7 +156,7 @@ turing-desk-pet/
 | `request_id` | `input.*` 必须 | 同一会话内唯一；DSH 用 `callId` 或适配器生成的 id，Codex 由 `turn_id + hook_event_name` 派生 |
 | `at` | 是 | 适配器发事件时的 epoch 毫秒；只用于日志/展示。状态顺序以 daemon 接收顺序为准 |
 | `cwd` | 否 | 会话工作目录，用于标题兜底 |
-| `title` | 否 | 人类可读的会话标题。DSH 取 `sessionTitle.get(session)?.title`；Codex 按 hook 的 `session_id` 取 `session_index.jsonl` 的 `thread_name`；没有就取 `cwd` 的最后一级目录名；再没有就用 session id 前缀 |
+| `title` | 否；`session.updated` 必须 | 人类可读的会话标题。DSH 取 `sessionTitle.get(session)?.title`，并在收到 `session/title` 时用 `data.title` 发标题更新；Codex 按 hook 的 `session_id` 取 `session_index.jsonl` 的 `thread_name`；没有就取 `cwd` 的最后一级目录名；再没有就用 session id 前缀 |
 | `summary` | 否 | 一句短文案，适配器已压掉换行并截断到约 80 个字符。屏幕还有自己的截断 |
 | `detail` | 否 | 小型对象；source 相关的字段：`request_kind`（`approval` / `question` / `plan_review`）、`tool`、`result`（`completed` / `ended` / `blocked` / `max_tokens`）、`error_code`。daemon 忽略不认识的键 |
 
@@ -171,6 +171,7 @@ turing-desk-pet/
 | `turn.finished` | 本轮正常结束或非错误终止 | `turn_id`；`detail.result` | 删除 pending、结束 working；产生一次完成提醒（结果含义见下） |
 | `turn.failed` | 本轮以错误结束 | `turn_id`；`detail.error_code` 可选 | 删除 pending、结束 working；产生一次失败提醒 |
 | `turn.interrupted` | 用户/宿主中断本轮 | `turn_id` | 删除 pending、结束 working；不产生提醒 |
+| `session.updated` | 已跟踪的 DSH 顶层会话写入或更换标题（`session/event` 的 `session/title`） | `title` | 只更新已有会话的标题，并同步同会话全部完成/失败提醒的标题；不创建会话、不改 working / pending、不产生新提醒 |
 | `session.ended` | 会话关闭（Codex `SessionEnd`；DSH `agent/disposed` 且是跟踪过的顶层会话） | — | 删除会话记录和它的 pending；**已产生的完成/失败提醒保留**（否则 Codex 的 `Stop` 后紧接 `SessionEnd` 会把完成提示吞掉） |
 
 `detail.result` 的取值：
@@ -184,6 +185,7 @@ turing-desk-pet/
 - 同一会话、同一 `turn_id` 的 `turn.finished` / `turn.failed` / `turn.interrupted` 只认第一次，避免重复提醒。
 - 会话有 `current_turn`。收到 `turn.started` 时换成新 turn；带 `turn_id` 的旧 turn 完成/失败/进度事件在 turn 不匹配时忽略。这样即使 Codex 的异步 hooks 偶尔乱序，上一轮的 `Stop` 也不会把新一轮标成结束。
 - 同一 `request_id` 的 `input.waiting` 重发只是覆盖同一条 pending；`input.resolved` 只能删除匹配的 pending。
+- `session.updated` 只更新已经存在的会话（含其已显示或在排队的完成/失败提醒）；对未知会话安静忽略。
 - Codex 的 `input.resolved` 没有来源事件：靠同一会话的下一个 `turn.progress` / `turn.started` / `turn.finished` / `turn.failed` / `turn.interrupted` / `session.ended` 清 pending（见 5.2）。
 - `petd` 只在内存里保存状态；重启后从空闲画面开始，不补发停机期间错过的事件。这是第一版有意接受的限制。
 - 未识别的 `detail` 键、未知参数忽略；不因为某个字段缺失而崩溃。
@@ -200,6 +202,7 @@ turing-desk-pet/
 | --- | --- | --- |
 | `session/event` 的 `turn/start` | 顶层会话 | `turn.started`，`turn_id = String(data.turn)` |
 | `session/event` 的 `turn/end` | 顶层会话 | `reason.kind == completed` → `turn.finished` (`completed`)；`blocked` / `max-tokens` → `turn.finished` 对应 result；`error` → `turn.failed`（`error_code = reason.error.code`，`summary` 可用 `reason.error.message` 截断）；`aborted` / `interrupted` → `turn.interrupted`；`forked` 忽略 |
+| `session/event` 的 `session/title` | 已跟踪的顶层会话，且 `data.title` 非空 | `session.updated`（只带 `session_id`、`title`、`cwd`，不带 `turn_id`） |
 | `approval/request` | waterfall | 等 500 ms 还没解决 → `input.waiting`（`request_kind=approval`，`summary` 用工具名/displayReason）；解决后 → `input.resolved` |
 | `user-questions/request` | waterfall | 同上（`request_kind` 取 `intent`，没有就是 `question`；`summary` 取首个问题的 `question`）；解决后 → `input.resolved` |
 | `agent/disposed` | 是已跟踪的顶层会话 | `session.ended` |
@@ -213,7 +216,8 @@ turing-desk-pet/
 #### 标题与元数据
 
 - 插件在收到某个会话的 `session/event` 时缓存 `session_id / title / cwd`。
-- 标题优先用 `sessionTitle.get(session)?.title`（可选服务，不存在就用目录名兜底）；DSH 的自动标题可能晚于第一轮开始，后续事件会带上新标题。
+- 标题优先用 `sessionTitle.get(session)?.title`（可选服务，不存在就用目录名兜底）。新会话第一轮开始时可能还没有标题，此时先显示 `cwd` 目录名；标题生成后 DSH 会写一个持久日志事件 `session/title`，插件收到后立刻发一条 `session.updated` 更新屏幕，不延迟 `turn.started`，也不阻塞宿主。
+- 标题事件会同时更新已排队和已显示的完成/失败提醒；同一轮里的后续事件仍从 `sessionTitle` 快照读取最新标题。
 - 标题只在内存缓存，不落盘。
 - `approval/request` 的 payload 只有 `agent.id` 和 `toolName` / `reason` / `displayReason` / `callId`，没有 turn；发 `input.waiting` 时 `turn_id` 可以省略，daemon 对它按会话处理。
 
@@ -255,7 +259,7 @@ function observe(requestId, waiting, next) {
 #### 安装与验证
 
 - 包目录为 `dsh-plugin/`（包名 `dsh-turing-desk-pet`），Host 入口 `index.js`，包含 `package.json`、`cordis.patch.yml`、中英文 `locale/`、`icon.svg` 和 README；通过 DSH 插件管理器的安装入口以本地目录装入当前 `web` profile。插件只依赖 Node 内置模块（`node:net` 等），不在 DSH profile 里装 npm 依赖。
-- 已用 `node --test` 覆盖 20 个用例：事件翻译、顶层会话过滤、标题兜底、500 ms grace、waterfall 原样返回/抛出、断开与超时、timer 与 socket 清理、真实 Unix socket 传输。运行方式：`cd dsh-plugin && npm test`。
+- 已用 `node --test` 覆盖 21 个用例：事件翻译、顶层会话过滤、标题兜底与 `session/title` 延迟更新、500 ms grace、waterfall 原样返回/抛出、断开与超时、timer 与 socket 清理、真实 Unix socket 传输。运行方式：`cd dsh-plugin && npm test`。
 - 2026-12-20 已装入当前 `web` profile；插件管理器返回 `application=applied`，实时加载条目 `include:turing-desk-pet` 为 `active`，daemon 保持运行。
 - 同日以真实适配器直连运行中的 `petd`，走通 `turn.started` → `input.waiting` → `input.resolved` → `turn.finished` → `session.ended`，daemon 日志无异常；这验证了传输链路。
 - 2026-12-20 用户已确认真实会话交互验收通过（普通回合、人工审批、`ask_user_question` 和自动审批防误报）。

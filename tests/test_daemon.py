@@ -344,11 +344,11 @@ def test_malformed_oversized_and_unknown_lines_are_ignored(short_tmp) -> None:
             b"{broken\n",
             b"[]\n",
             b"\xff\xfe\n",
-            b'{"v":2,"source":"dsh","event":"turn.started","session_id":"s","at":1,"turn_id":"t"}\n',
-            b'{"v":1,"source":"dsh","event":"unknown","session_id":"s","at":1}\n',
+            b'{"v":1,"source":"dsh","event":"turn.started","session_id":"s","at":1,"turn_id":"t"}\n',
+            b'{"v":2,"source":"dsh","event":"unknown","session_id":"s","at":1}\n',
             b"\n",
             b"{" + b"x" * 17_000 + b"\n",
-            b'{"v":1,"source":"dsh","event":"turn.started","session_id":"","at":1,"turn_id":"t"}\n',
+            b'{"v":2,"source":"dsh","event":"turn.started","session_id":"","at":1,"turn_id":"t"}\n',
         ]
         for line in invalid_lines:
             send_raw(path, line, ignore_broken_pipe=True)

@@ -1,4 +1,4 @@
-"""事件协议 v1：解析、校验和序列化。"""
+"""事件协议 v2：解析、校验和序列化。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 
 from .config import SOCKET_MAX_LINE_BYTES
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 SOURCES = frozenset({"dsh", "codex"})
 EVENT_TYPES = frozenset(
     {
@@ -20,6 +20,7 @@ EVENT_TYPES = frozenset(
         "turn.finished",
         "turn.failed",
         "turn.interrupted",
+        "session.updated",
         "session.ended",
     }
 )
@@ -179,6 +180,8 @@ def decode_event(raw: bytes | str) -> Event:
     cwd = _text(obj.get("cwd"), "cwd", max_length=MAX_CWD)
     title = _text(obj.get("title"), "title", max_length=MAX_TITLE)
     summary = _text(obj.get("summary"), "summary", max_length=MAX_SUMMARY)
+    if event_name == "session.updated" and title is None:
+        raise ProtocolError("缺少 title")
 
     detail_obj = obj.get("detail", {})
     if detail_obj is None:
@@ -256,4 +259,3 @@ def plain_text(value: str) -> str:
 
 def short_session(session_id: str) -> str:
     return session_id[:8]
-

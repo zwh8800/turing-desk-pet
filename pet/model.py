@@ -128,6 +128,8 @@ class PetModel:
         name = event.event
         if name == "session.ended":
             self._sessions.pop((event.source, event.session_id), None)
+        elif name == "session.updated":
+            self._on_session_updated(event)
         elif name == "turn.started":
             self._on_turn_started(event, now_ms)
         elif name == "turn.progress":
@@ -182,6 +184,15 @@ class PetModel:
                 session.title = session.cwd_short
             elif not session.title:
                 session.title = plain_text(session.session_id[:8]) or session.session_id[:8]
+
+    def _on_session_updated(self, event: Event) -> None:
+        session = self._session(event)
+        if session is None:
+            return
+        self._update_identity(session, event)
+        for reminder in self._reminders:
+            if reminder.source == event.source and reminder.session_id == event.session_id:
+                reminder.title = session.title
 
     def _on_turn_started(self, event: Event, now_ms: int) -> None:
         assert event.turn_id is not None
