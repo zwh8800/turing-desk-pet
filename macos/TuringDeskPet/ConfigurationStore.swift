@@ -102,7 +102,7 @@ final class ConfigurationStore: ObservableObject {
                 desired = settings
             }
         } catch {
-            issue = "配置损坏、版本不支持或无法读取；已保留原文件，禁止覆盖。"
+            issue = "配置无法读取，未作修改。"
             blocked = true
         }
     }

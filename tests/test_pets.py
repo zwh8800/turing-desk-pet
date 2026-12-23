@@ -123,6 +123,27 @@ def test_load_legacy_v1_and_map_scene_kinds_to_frames(tmp_path) -> None:
     assert load_petdex(root / "pet.json").source == root / "spritesheet.png"
 
 
+def test_load_petdex_collects_cleaned_display_details(tmp_path) -> None:
+    pack = make_legacy_pack(tmp_path / "details-pack", manifest={
+        "displayName": "  Pretty\n  Pet  ",
+        "description": "  第一行\n第二行\x00  " + "长" * 700,
+        "author": " Someone ",
+        "kind": "character",
+        "tags": ["a", "A", 7, "b" * 40, "c", "d", "e", "f", "g", "h", "i"],
+        "vibes": ["calm", {"x": 1}],
+        "unknown": {"nested": True},
+    })
+    atlas = load_petdex(pack)
+    assert atlas.display_name == "  Pretty\n  Pet  "
+    assert atlas.details.name == "Pretty Pet"
+    assert atlas.details.description == ("第一行 第二行 " + "长" * 700)[:600]
+    assert atlas.details.author == "Someone"
+    assert atlas.details.kind == "character"
+    assert atlas.details.tags == ("a", "b" * 32, "c", "d", "e", "f", "g", "h")
+    assert atlas.details.vibes == ("calm",)
+    assert atlas.details.to_wire()["tags"] == list(atlas.details.tags)
+
+
 def test_load_legacy_v2_scaled_webp(tmp_path) -> None:
     root = make_legacy_pack(
         tmp_path / "v2", rows=11, version=2, scale=0.5, sprite_name="spritesheet.webp"

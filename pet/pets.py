@@ -61,6 +61,72 @@ class PetSkinError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class PetDetails:
+    """pet.json 中适合展示给用户的短文本；控制字符和超长字段已清洗。"""
+
+    name: str
+    description: str = ""
+    author: str | None = None
+    kind: str | None = None
+    tags: tuple[str, ...] = ()
+    vibes: tuple[str, ...] = ()
+
+    def to_wire(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "author": self.author,
+            "kind": self.kind,
+            "tags": list(self.tags),
+            "vibes": list(self.vibes),
+        }
+
+
+BUILTIN_PET_DETAILS = PetDetails(
+    name="内置橘猫",
+    description="应用内置的橘猫桌宠。",
+)
+MAX_DESCRIPTION_CHARS = 600
+MAX_DETAILS_LIST_ITEMS = 8
+
+
+def _clean_text(value: Any, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    cleaned = "".join(ch if ch.isprintable() else " " for ch in value)
+    return " ".join(cleaned.split())[:limit].rstrip()
+
+
+def _clean_list(value: Any, limit: int) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    seen: set[str] = set()
+    items: list[str] = []
+    for raw in value:
+        item = _clean_text(raw, limit)
+        key = item.casefold()
+        if item and key not in seen:
+            seen.add(key)
+            items.append(item)
+        if len(items) >= MAX_DETAILS_LIST_ITEMS:
+            break
+    return tuple(items)
+
+
+def _pet_details(manifest: dict[str, Any], name: str) -> PetDetails:
+    author = _clean_text(manifest.get("author"), 80)
+    kind = _clean_text(manifest.get("kind"), 40)
+    return PetDetails(
+        name=_clean_text(name, 120) or name,
+        description=_clean_text(manifest.get("description"), MAX_DESCRIPTION_CHARS),
+        author=author or None,
+        kind=kind or None,
+        tags=_clean_list(manifest.get("tags"), 32),
+        vibes=_clean_list(manifest.get("vibes"), 32),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class PetAtlas:
     """一个已校验的 Petdex 图集；返回的帧不依赖外部文件。"""
 
@@ -72,6 +138,7 @@ class PetAtlas:
     rows: int
     states: Mapping[str, tuple[int, int]]
     source: Path
+    details: PetDetails
 
     def _kind_spec(self, kind: SceneKind) -> tuple[int, int, int]:
         state, preferred = _SCENE_FRAMES[kind]
@@ -223,6 +290,7 @@ def _legacy_atlas(
         rows=rows,
         states=states,
         source=sprite,
+        details=_pet_details(manifest, name),
     )
 
 
@@ -287,6 +355,7 @@ def _v3_atlas(
         rows=rows,
         states=MappingProxyType(states),
         source=sprite,
+        details=_pet_details(manifest, name),
     )
 
 

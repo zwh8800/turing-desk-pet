@@ -19,7 +19,7 @@ from pet.daemon import DaemonError, PetDaemon, monotonic_ms
 from pet.display import DisplayError
 from pet.header import HeaderInfo, build_header
 from pet.model import PetModel, SceneKind
-from pet.pets import PetAtlas
+from pet.pets import PetAtlas, PetDetails
 from pet.protocol import encode_event
 from pet.render import pet_region, render
 from pet.weather import Weather, WeatherError, write_weather
@@ -532,6 +532,7 @@ def test_single_frame_pet_does_not_keep_refreshing(short_tmp) -> None:
         9,
         {"idle": (0, 1)},
         Path("static"),
+        PetDetails(name="static"),
     )
     backend = FakeBackend()
     daemon = make_daemon(path, backend, animation=20, pet=atlas)

@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Darwin
 import Foundation
@@ -132,7 +133,7 @@ final class PetLibrary: ObservableObject {
     func importLocal(_ url: URL, validate: @escaping (URL) async throws -> Void) async throws -> URL {
         guard !importing else { throw Failure.invalid }
         importing = true
-        message = "正在复制并校验素材…"
+        message = "正在导入…"
         defer { importing = false }
         let stage = try stage()
         defer { try? FileManager.default.removeItem(at: stage) }
@@ -144,11 +145,11 @@ final class PetLibrary: ObservableObject {
             try await validate(content)
             let name = archive ? url.deletingPathExtension().lastPathComponent : Self.localName(stage)
             let result = try commit(stage, record: .init(name: String(name.prefix(256)), author: nil, source: nil,
-                                                       license: "本地导入；请遵守素材作者的授权。", archive: archive))
-            message = "素材已导入，可离线使用。"
+                                                       license: "许可未注明", archive: archive))
+            message = "已导入。"
             return result
         } catch {
-            message = "导入失败或已取消，当前桌宠保持不变。"
+            message = error is CancellationError ? "已取消。" : "导入失败。"
             throw error
         }
     }
@@ -187,26 +188,41 @@ final class PetLibrary: ObservableObject {
         guard !importing else { throw Failure.invalid }
         try pet.validate()
         importing = true
-        message = "正在下载单项预览素材…"
+        message = "正在加载预览…"
         defer { importing = false }
         let stage = try stage()
         defer { try? FileManager.default.removeItem(at: stage) }
         do {
             try await fetch(pet, into: stage)
             let image = try await render(stage)
-            message = "预览已生成；未安装素材，当前桌宠保持不变。"
+            message = "预览已生成。"
             return image
         } catch {
-            message = "预览失败或已取消，当前桌宠保持不变。"
+            message = error is CancellationError ? "已取消。" : "预览失败。"
             throw error
         }
+    }
+
+    /// 目录画廊的自动缩略图：不占用导入/预览的互斥状态，也不改写页面提示。
+    func thumbnail(_ pet: CatalogPet, render: @escaping @Sendable (URL) async throws -> URL) async throws -> NSImage {
+        try pet.validate()
+        let stage = try stage()
+        defer { try? FileManager.default.removeItem(at: stage) }
+        try await fetch(pet, into: stage)
+        try Task.checkCancellation()
+        let output = try await render(stage)
+        defer { try? FileManager.default.removeItem(at: output) }
+        try Task.checkCancellation()
+        let data = try Self.readFile(output, limit: 1024 * 1024)
+        guard let image = NSImage(data: data) else { throw Failure.invalid }
+        return image
     }
 
     func download(_ pet: CatalogPet, validate: @escaping (URL) async throws -> Void) async throws -> URL {
         guard !importing else { throw Failure.invalid }
         try pet.validate()
         importing = true
-        message = "正在下载并校验 \(pet.displayName)…"
+        message = "正在下载…"
         defer { importing = false }
         let stage = try stage()
         defer { try? FileManager.default.removeItem(at: stage) }
@@ -215,11 +231,11 @@ final class PetLibrary: ObservableObject {
             try await validate(stage)
             let result = try commit(stage, record: .init(name: pet.displayName, author: pet.submittedBy,
                                                        source: pet.petJsonUrl.absoluteString,
-                                                       license: "目录未提供美术许可；仅供本机使用，请遵守作者授权。", archive: false))
-            message = "素材已下载，可离线使用。"
+                                                       license: "许可未注明", archive: false))
+            message = "已下载。"
             return result
         } catch {
-            message = "下载失败或已取消，当前桌宠保持不变。"
+            message = error is CancellationError ? "已取消。" : "下载失败。"
             throw error
         }
     }

@@ -10,7 +10,7 @@ struct TuringDeskPetApp: App {
         MenuBarExtra {
             CoreMenu(supervisor: delegate.supervisor, openSettings: delegate.openSettings)
         } label: {
-            Image(nsImage: PixelCatIcon.image)
+            Image(nsImage: TerminalCatIcon.image)
                 .renderingMode(.template)
                 .accessibilityLabel("Turing 桌宠")
                 .help("Turing 桌宠")
@@ -19,35 +19,49 @@ struct TuringDeskPetApp: App {
     }
 }
 
-private enum PixelCatIcon {
+private enum TerminalCatIcon {
+    // 18 pt 模板图标：圆角方屏 + 猫耳 + 镂空终端提示符 >_
+    // 图形按下面设计坐标等比放大 16%，并让放大后的包围盒在槽位里居中
+    // （18 pt 槽位里实测上下留白 0.4 pt、左右 0.75 pt）。
     static let image: NSImage = {
-        let pixels = [
-            "  ##          ##  ",
-            "  ####      ####  ",
-            "  ##  ######  ##  ",
-            "  ##          ##  ",
-            "  ##          ##  ",
-            "##              ##",
-            "##   ##    ##   ##",
-            "##   ##    ##   ##",
-            "##              ##",
-            "##      ##      ##",
-            "##    ##  ##    ##",
-            "  ##          ##  ",
-            "    ##########    ",
-        ]
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
             NSGraphicsContext.saveGraphicsState()
             defer { NSGraphicsContext.restoreGraphicsState() }
-            NSGraphicsContext.current?.cgContext.setShouldAntialias(false)
-            NSColor.black.setFill()
-            let path = NSBezierPath()
-            for (y, row) in pixels.enumerated() {
-                for (x, pixel) in row.enumerated() where pixel == "#" {
-                    path.appendRect(NSRect(x: CGFloat(x), y: CGFloat(y + 2), width: 1, height: 1))
-                }
-            }
-            path.fill()
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.setShouldAntialias(true)
+
+            context.translateBy(x: 9, y: 9)
+            context.scaleBy(x: 1.16, y: 1.16)
+            context.translateBy(x: -9, y: -8.7)
+
+            // 圆角小屏 + 两只猫耳
+            context.setFillColor(NSColor.black.cgColor)
+            context.addPath(CGPath(roundedRect: CGRect(x: 1.9, y: 3.6, width: 14.2, height: 12.5),
+                                   cornerWidth: 3.1, cornerHeight: 3.1, transform: nil))
+            context.fillPath()
+            context.move(to: CGPoint(x: 3.0, y: 5.6))
+            context.addLine(to: CGPoint(x: 3.6, y: 1.3))
+            context.addLine(to: CGPoint(x: 7.8, y: 4.6))
+            context.closePath()
+            context.fillPath()
+            context.move(to: CGPoint(x: 15.0, y: 5.6))
+            context.addLine(to: CGPoint(x: 14.4, y: 1.3))
+            context.addLine(to: CGPoint(x: 10.2, y: 4.6))
+            context.closePath()
+            context.fillPath()
+
+            // 镂空提示符 >_（圆头端点、圆角转折）
+            context.setBlendMode(.clear)
+            context.setLineWidth(1.6)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.move(to: CGPoint(x: 5.5, y: 7.3))
+            context.addLine(to: CGPoint(x: 8.7, y: 9.85))
+            context.addLine(to: CGPoint(x: 5.5, y: 12.4))
+            context.strokePath()
+            context.move(to: CGPoint(x: 10.2, y: 12.4))
+            context.addLine(to: CGPoint(x: 12.7, y: 12.4))
+            context.strokePath()
             return true
         }
         image.isTemplate = true
@@ -123,15 +137,14 @@ private struct CoreMenu: View {
             .disabled(supervisor.state != .running || !supervisor.configuration.desired.weatherEnabled
                       || supervisor.snapshot?.weather?.status == "loading")
         Divider()
-        Button("详细配置…", action: openSettings).keyboardShortcut(",")
+        Button("设置…", action: openSettings).keyboardShortcut(",")
         Button("重启桌宠服务") { supervisor.restart() }
             .disabled(!supervisor.canRestart)
         Button("关于 Turing 桌宠") {
             NSApp.activate(ignoringOtherApps: true)
             NSApp.orderFrontStandardAboutPanel(options: [
                 .applicationName: "Turing 桌宠",
-                .applicationVersion: "0.2.0 · 原生开发版",
-                .credits: NSAttributedString(string: "原生菜单栏应用 · 本地 AI Agent 状态副屏\n托管素材、天气城市、Agent 接入与旧版迁移均在详细配置中；真实验收与正式发行尚待完成。"),
+                .applicationVersion: "0.2.0",
             ])
         }
         Divider()

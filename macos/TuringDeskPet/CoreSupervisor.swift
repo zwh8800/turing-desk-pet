@@ -2,6 +2,18 @@ import Combine
 import Darwin
 import Foundation
 
+/// 离线预览要渲染的桌宠：沿用当前配置、明确内置橘猫，或临时校验一个候选路径。
+enum PreviewPet: Equatable {
+    case current
+    case builtin
+    case path(URL)
+}
+
+struct PetPreview: Equatable {
+    let url: URL
+    let details: PetDetails?
+}
+
 @MainActor
 final class CoreSupervisor: ObservableObject {
     enum State {
@@ -68,13 +80,13 @@ final class CoreSupervisor: ObservableObject {
 
     var configurationStateText: String {
         if configuration.blocked {
-            return state == .running ? "正在使用默认配置；原文件未应用。" : "原文件未应用。"
+            return state == .running ? "使用默认设置（原配置未加载）" : "配置未加载。"
         }
         if !configurationMessage.isEmpty { return configurationMessage }
-        guard let snapshot else { return "等待核心状态" }
-        if snapshot.activeRevision != configuration.desired.revision { return "已保存，尚未生效" }
-        if snapshot.displayedRevision != snapshot.activeRevision { return "已生效，等待屏幕显示" }
-        return "已生效并显示 · revision \(snapshot.activeRevision)"
+        guard let snapshot else { return "等待核心" }
+        if snapshot.activeRevision != configuration.desired.revision { return "已保存，等待生效" }
+        if snapshot.displayedRevision != snapshot.activeRevision { return "正在应用到屏幕" }
+        return "已生效"
     }
 
     func request(_ command: String, fields: [String: Any] = [:]) async throws -> CoreMessage {
@@ -135,18 +147,18 @@ final class CoreSupervisor: ObservableObject {
         guard desired != configuration.desired else { return }
         desired.revision += 1
         applyingConfiguration = true
-        configurationMessage = "正在校验配置…"
+        configurationMessage = "正在校验…"
         defer { applyingConfiguration = false }
         do {
             _ = try await request("validate_config", fields: ["config": desired.wire])
             try Task.checkCancellation()
             try configuration.save(desired)
-            configurationMessage = "已保存，正在应用…"
+            configurationMessage = "正在应用…"
             _ = try await request("apply_config", fields: ["config": desired.wire])
             configurationMessage = ""
         } catch {
             configurationMessage = configuration.desired == desired
-                ? "已保存，尚未生效；可重试。" : "校验或保存失败，原配置保持不变。"
+                ? "已保存，尚未生效。" : "操作失败，原配置未变。"
             throw error
         }
     }
@@ -181,7 +193,7 @@ final class CoreSupervisor: ObservableObject {
             desired.revision += 1
             try configuration.save(desired)
             restart()
-        } catch { configurationMessage = "无法保存恢复配置；原文件保持不变。" }
+        } catch { configurationMessage = "恢复失败，原配置未变。" }
     }
 
     func retryConfiguration() {
@@ -192,24 +204,33 @@ final class CoreSupervisor: ObservableObject {
             do {
                 _ = try await request("apply_config", fields: ["config": configuration.desired.wire])
                 configurationMessage = ""
-            } catch { configurationMessage = "已保存，尚未生效；可重试。" }
+            } catch { configurationMessage = "已保存，尚未生效。" }
         }
     }
 
     func perform(_ command: String) {
         Task { @MainActor in
             do { _ = try await request(command) }
-            catch { detail = "操作未完成，请确认核心状态后重试。" }
+            catch { detail = "操作未完成，请重试。" }
         }
     }
 
-    func makePreview(scene: String, pet: URL? = nil, thumbnail: Bool = false, scale: Int = 1) async throws -> URL {
+    func makePetPreview(scene: String, pet: PreviewPet = .current, thumbnail: Bool = false,
+                        scale: Int = 1) async throws -> PetPreview {
         var fields: [String: Any] = ["scene": scene, "thumbnail": thumbnail, "scale": scale]
-        if let pet { fields["petPath"] = pet.path }
+        switch pet {
+        case .current: break
+        case .builtin: fields["petPath"] = NSNull()
+        case .path(let url): fields["petPath"] = url.path
+        }
         let message = try await request("preview", fields: fields)
         guard let name = message.filename, name.hasPrefix("preview-"), name.hasSuffix(".png"),
               !name.contains("/"), !name.contains("\\"), !name.contains("..") else { throw ControlError.unavailable }
-        return previewCache.appendingPathComponent(name)
+        return PetPreview(url: previewCache.appendingPathComponent(name), details: message.petDetails)
+    }
+
+    func makePreview(scene: String, pet: PreviewPet = .current, thumbnail: Bool = false, scale: Int = 1) async throws -> URL {
+        try await makePetPreview(scene: scene, pet: pet, thumbnail: thumbnail, scale: scale).url
     }
 
     enum ControlError: Error { case unavailable, timeout, rejected }
@@ -221,7 +242,7 @@ final class CoreSupervisor: ObservableObject {
         case .running: return previewDirectory == nil ? "正在运行" : "离线预览运行中"
         case .stopping: return "正在停止"
         case .failed: return "启动失败"
-        case .conflict: return "已有桌宠服务运行"
+        case .conflict: return "已有桌宠正在运行"
         }
     }
 
@@ -233,12 +254,12 @@ final class CoreSupervisor: ObservableObject {
         retryTask = nil
         if previewDirectory != nil { launchCore(); return }
         if legacyDefinitionExists() {
-            showLegacyConflict("发现旧版服务定义；请先在旧版迁移页面确认，不会自动停用或抢占 USB。")
+            showLegacyConflict("发现旧版服务，请先在“旧版迁移”中处理。")
             return
         }
         state = .starting
         screenText = "未启动"
-        detail = "正在只读检查旧版服务状态。"
+        detail = ""
         let identifier = UUID()
         startupID = identifier
         startupTask = Task { @MainActor [weak self] in
@@ -249,9 +270,9 @@ final class CoreSupervisor: ObservableObject {
                 self.startupTask = nil
                 self.startupID = nil
                 if loaded {
-                    self.showLegacyConflict("旧版 Label 仍已加载；即使 plist 已移走也不会启动新核心，请先确认旧服务退出。")
+                    self.showLegacyConflict("旧版服务仍在运行，请先停止后再启动新版。")
                 } else if self.legacyDefinitionExists() {
-                    self.showLegacyConflict("检查期间发现旧版服务定义；请先确认迁移，不会自动停用或抢占 USB。")
+                    self.showLegacyConflict("发现旧版服务，请先在“旧版迁移”中处理。")
                 } else { self.launchCore() }
             } catch {
                 guard self.startupID == identifier, !Task.isCancelled, !self.stopping else { return }
@@ -259,7 +280,7 @@ final class CoreSupervisor: ObservableObject {
                 self.startupID = nil
                 self.state = .failed
                 self.screenText = "未启动"
-                self.detail = "无法确认旧版服务状态；未启动核心，也未自动重试，请检查后手动重启。"
+                self.detail = "无法检查旧版服务，请稍后重试。"
             }
         }
     }
@@ -352,7 +373,7 @@ final class CoreSupervisor: ObservableObject {
             process = nil
             state = error as? InstanceLock.LockError == .alreadyRunning ? .conflict : .failed
             screenText = "未启动"
-            detail = error is LaunchError ? "应用包内缺少核心，请先运行完整构建。" : "无法启动核心或取得应用实例锁。"
+            detail = error is LaunchError ? "缺少核心组件，请重新安装。" : "无法启动桌宠，请重试。"
         }
     }
 
@@ -369,18 +390,18 @@ final class CoreSupervisor: ObservableObject {
         if message.type == "error" {
             if message.code == "already_running" {
                 state = .conflict
-                detail = "旧版或另一个桌宠正在运行；未抢占 USB，请先确认如何切换。"
+                detail = "检测到旧版或另一个桌宠正在运行，请先处理。"
             } else {
                 state = .failed
-                detail = "核心启动失败，请查看 native-core.log。"
+                detail = "启动失败，请查看运行诊断。"
             }
             return
         }
         guard message.type == "status" else { return }
         switch message.status {
         case "ready": if !stopping { state = .running }
-        case "connected": screenText = previewDirectory == nil ? "已连接" : "PNG 假屏幕"
-        case "unavailable": screenText = "不可用，等待重连"
+        case "connected": screenText = previewDirectory == nil ? "已连接" : "离线预览"
+        case "unavailable": screenText = "未连接，正在重试"
         case "off": screenText = "已关闭"
         case "paused": screenText = "已暂停"
         default: break
@@ -473,16 +494,16 @@ final class CoreSupervisor: ObservableObject {
         if child.terminationStatus == 73 || state == .conflict {
             state = .conflict
             screenText = "未启动"
-            detail = "旧版或另一个桌宠正在运行；未抢占 USB，请先确认如何切换。"
+            detail = "检测到旧版或另一个桌宠正在运行，请先处理。"
             return
         }
         state = .failed
         screenText = "已断开"
         guard let delay = budget.nextDelay() else {
-            detail = "核心多次退出，已停止自动重试；可手动重启。"
+            detail = "多次启动失败，已停止自动重试。"
             return
         }
-        detail = "核心已退出，将在 \(Int(delay)) 秒后重试。"
+        detail = "将在 \(Int(delay)) 秒后重试。"
         retryTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
             self?.start()

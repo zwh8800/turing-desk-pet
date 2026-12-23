@@ -113,9 +113,9 @@ final class LegacyMigration: ObservableObject {
             }
             if let data = try HookInstaller.read(plist, limit: 64 * 1024) {
                 plan = try Self.parse(data, home: home)
-                status = "发现已校验的旧版 plist；尚未停用，启动新核心前需明确迁移"
-            } else { status = hasBackup ? "旧版 plist 已停用；保留可恢复备份" : "未发现本项目旧版 plist" }
-        } catch { status = "旧定义或备份格式异常；禁止自动停用 / 覆盖，请人工检查" }
+                status = "检测到旧版服务，尚未迁移"
+            } else { status = hasBackup ? "旧版服务已停用，可恢复" : "未检测到旧版服务" }
+        } catch { status = "检测失败，请查看迁移日志" }
     }
 
     func disable(_ plan: Plan) async throws {

@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 
@@ -144,14 +145,21 @@ final class PetdexCatalog: ObservableObject {
 
     @Published private(set) var pets: [CatalogPet] = []
     @Published private(set) var loading = false
-    @Published private(set) var message = "点击读取公开目录；不会发送 Agent 数据。"
+    @Published private(set) var message = ""
+    @Published private(set) var thumbnails: [String: NSImage] = [:]
+    @Published private(set) var failedThumbnails: Set<String> = []
+    @Published private(set) var loadingThumbnails: Set<String> = []
+    @Published private(set) var revision = 0
     let cache: URL
+    /// 页面上同时展示的形象有限，内存只保留最近使用的这些；旧的由卡片上的按钮按需重载。
+    let thumbnailLimit = 48
+    private var thumbnailOrder: [String] = []
 
     init(cache: URL) {
         self.cache = cache
         if let data = try? Self.readCache(cache), let manifest = try? Self.decode(data) {
             pets = manifest.pets
-            message = "使用本机缓存 · \(pets.count) 个桌宠"
+            message = "已载入 \(pets.count) 个桌宠"
         }
     }
 
@@ -181,11 +189,80 @@ final class PetdexCatalog: ObservableObject {
             try data.write(to: cache, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cache.path)
             pets = manifest.pets
-            message = "公开目录已更新 · \(pets.count) 个桌宠"
+            message = "已更新 · \(pets.count) 个桌宠"
+            revision += 1
+            thumbnails.removeAll()
+            thumbnailOrder.removeAll()
+            failedThumbnails.removeAll()
         } catch is CancellationError {
-            message = "已取消，保留本机目录。"
+            message = "已取消。"
         } catch {
-            message = "目录读取失败，保留本机缓存；可稍后重试。"
+            message = "加载失败，请重试。"
         }
+    }
+
+    func clearThumbnailFailure(_ id: String) {
+        failedThumbnails.remove(id)
+    }
+
+    /// Swift 6.4 的优化构建会丢掉 TaskGroup 子任务返回的 `(String, Result<…>)` 元组首元素
+    /// （swiftlang/swift#92698），所以用命名 struct 带回 id。
+    private struct ThumbnailOutcome {
+        let id: String
+        let result: Result<NSImage, Error>
+    }
+
+    /// 为 (可见的) 目录项加载缩略图：跳过已有、已失败和正在加载的项，最多同时下载三个。
+    /// `render` 负责抓取和调用核心生成小场景图；本方法只管理内存缓存与状态。
+    func loadThumbnails(for pets: [CatalogPet], limit: Int = 3,
+                        render: @escaping @Sendable (CatalogPet) async throws -> NSImage) async {
+        let pending = pets.filter {
+            thumbnails[$0.id] == nil && !failedThumbnails.contains($0.id) && !loadingThumbnails.contains($0.id)
+        }
+        guard !pending.isEmpty else { return }
+        await withTaskGroup(of: ThumbnailOutcome.self) { group in
+            var nextIndex = 0
+            let initial = min(max(1, limit), pending.count)
+            while nextIndex < initial {
+                let pet = pending[nextIndex]
+                nextIndex += 1
+                loadingThumbnails.insert(pet.id)
+                group.addTask {
+                    do { return ThumbnailOutcome(id: pet.id, result: .success(try await render(pet))) }
+                    catch { return ThumbnailOutcome(id: pet.id, result: .failure(error)) }
+                }
+            }
+            while let outcome = await group.next() {
+                let id = outcome.id
+                loadingThumbnails.remove(id)
+                switch outcome.result {
+                case .success(let image):
+                    storeThumbnail(image, for: id)
+                case .failure:
+                    if !Task.isCancelled { failedThumbnails.insert(id) }
+                }
+                if !Task.isCancelled, nextIndex < pending.count {
+                    let pet = pending[nextIndex]
+                    nextIndex += 1
+                    loadingThumbnails.insert(pet.id)
+                    group.addTask {
+                        do { return ThumbnailOutcome(id: pet.id, result: .success(try await render(pet))) }
+                        catch { return ThumbnailOutcome(id: pet.id, result: .failure(error)) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func storeThumbnail(_ image: NSImage, for id: String) {
+        failedThumbnails.remove(id)
+        if thumbnails[id] == nil {
+            thumbnailOrder.removeAll { $0 == id }
+            thumbnailOrder.append(id)
+            while thumbnailOrder.count > thumbnailLimit {
+                thumbnails.removeValue(forKey: thumbnailOrder.removeFirst())
+            }
+        }
+        thumbnails[id] = image
     }
 }

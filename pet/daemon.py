@@ -36,7 +36,7 @@ from .config import (
 from .display import ScreenBackend, UsbScreen
 from .header import HeaderInfo, build_header, local_now
 from .model import PetModel, Scene, SceneKind
-from .pets import PetAtlas, PetSkinError, load_petdex
+from .pets import BUILTIN_PET_DETAILS, PetAtlas, PetSkinError, load_petdex
 from .protocol import ProtocolError, decode_event
 from .settings import RuntimeSettings, SettingsError, WeatherCity
 from .render import animation_frame_count, pet_region, render
@@ -238,6 +238,7 @@ class PetDaemon:
                     or self._preview_directory is None):
                 raise ValueError("预览参数无效")
             selected = pet if "petPath" in message else self._pet
+            details = selected.details if selected is not None else BUILTIN_PET_DETAILS
             image = render(Scene(kind=kind), selected, None, scale=scale)
             if thumbnail:
                 image = image.crop(tuple(value * scale for value in pet_region(selected)))
@@ -250,7 +251,13 @@ class PetDaemon:
         except (ValueError, OSError):
             self._emit(type="result", requestId=message["requestId"], ok=False, code="preview_failed")
         else:
-            self._emit(type="result", requestId=message["requestId"], ok=True, filename=name)
+            self._emit(
+                type="result",
+                requestId=message["requestId"],
+                ok=True,
+                filename=name,
+                **details.to_wire(),
+            )
 
     def _visible_scene(self, scene: Scene) -> Scene:
         if self.runtime_settings.show_titles:

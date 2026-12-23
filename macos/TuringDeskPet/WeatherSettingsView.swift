@@ -60,26 +60,33 @@ struct WeatherSettingsView: View {
     var body: some View {
         Group {
             Section("天气与城市") {
-                Toggle("在副屏显示天气", isOn: Binding(get: { store.desired.weatherEnabled }, set: { value in
+                Toggle("显示天气", isOn: Binding(get: { store.desired.weatherEnabled }, set: { value in
                     supervisor.updateConfiguration { $0.weatherEnabled = value }
                 })).disabled(disabled)
                 Picker("城市来源", selection: $mode) {
-                    Text("自动（公网出口城市）").tag("auto")
-                    Text("自定义城市").tag("custom")
+                    Text("自动").tag("auto")
+                    Text("自定义").tag("custom")
                 }.disabled(disabled || !store.desired.weatherEnabled)
                     .onChange(of: mode) { _, value in
                         searchTask?.cancel()
+                        candidates = []
+                        searchMessage = ""
                         if value == "auto" { supervisor.updateConfiguration { $0.weatherCity = nil } }
                     }
                 if mode == "custom" {
-                    LabeledContent("已保存城市", value: store.desired.weatherCity?.label ?? "尚未选择；仍使用自动城市")
-                    TextField("城市名称（至少两个字符）", text: $name)
-                        .onChange(of: name) { _, _ in searchTask?.cancel(); candidates = [] }
+                    LabeledContent("当前城市", value: store.desired.weatherCity?.label ?? "未选择")
+                    TextField("输入城市名称", text: $name)
+                        .onChange(of: name) { _, _ in
+                            searchTask?.cancel()
+                            candidates = []
+                            searchMessage = ""
+                        }
                     HStack {
-                        Button(searchTask == nil ? "查找候选城市" : "正在查找…") { search() }
+                        Button(searchTask == nil ? "查找城市" : "正在查找…") { search() }
                             .disabled(searchTask != nil || name.trimmingCharacters(in: .whitespacesAndNewlines).count < 2)
                         if searchTask != nil { Button("取消") { searchTask?.cancel() } }
                     }
+                    if !searchMessage.isEmpty { Text(searchMessage).font(.caption).foregroundStyle(.secondary) }
                     ForEach(candidates) { city in
                         HStack {
                             Text(city.label)
@@ -88,14 +95,9 @@ struct WeatherSettingsView: View {
                                 .accessibilityLabel("选择天气城市：\(city.label)")
                         }
                     }
-                    if !searchMessage.isEmpty { Text(searchMessage).font(.caption).foregroundStyle(.secondary) }
-                    Text("同名城市请核对行政区和国家；只有点击选择才保存。")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Text("关闭天气后仅显示本地日期时间；在途请求的结果会被忽略，不影响 Agent 或副屏。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
-            Section("当前缓存") {
+            Section("当前天气") {
                 LabeledContent("状态", value: statusText)
                 if let weather = supervisor.snapshot?.weather {
                     if let city = weather.city { LabeledContent("城市", value: city) }
@@ -106,24 +108,17 @@ struct WeatherSettingsView: View {
                 }
                 Button("刷新天气") { supervisor.perform("refresh_weather") }
                     .disabled(disabled || !store.desired.weatherEnabled || supervisor.snapshot?.weather?.status == "loading")
-                Text("每 10 分钟刷新，有效期 2 小时；手动请求合并并限频，失败保留同一城市的有效缓存。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
-            Section("联网与数据") {
-                Text("自动模式向 ipip.net 查询公网出口城市，再向 Open-Meteo 查询天气；自定义模式仅向 Open-Meteo 发送所选城市坐标，不请求 IP 城市接口。城市搜索也使用 Open-Meteo。")
-                Text("坐标只保存在本机 0600 配置中；天气缓存、日志和状态通道不包含 IP、坐标或任务内容。服务会看到公网 IP，不申请系统定位权限。")
-                Text("天气数据：Open-Meteo（CC BY 4.0）。公开或商业分发前仍需核实 API 使用条件。")
-            }.font(.caption).foregroundStyle(.secondary)
         }
     }
 
     private var statusText: String {
         switch supervisor.snapshot?.weather?.status {
         case "disabled": return "已关闭"
-        case "loading": return "正在刷新"
-        case "fresh": return "缓存有效"
-        case "error": return "刷新失败；有效缓存仍可显示"
-        default: return supervisor.previewDirectory == nil ? "没有有效缓存 / 已过期" : "离线预览，不请求天气"
+        case "loading": return "更新中…"
+        case "fresh": return "已更新"
+        case "error": return "更新失败"
+        default: return supervisor.previewDirectory == nil ? "暂无数据" : "离线预览"
         }
     }
 
@@ -137,9 +132,12 @@ struct WeatherSettingsView: View {
                 let values = try await WeatherSearch.search(query)
                 try Task.checkCancellation()
                 candidates = values
-                searchMessage = values.isEmpty ? "没有找到候选城市，请换一个名称。" : "请选择具体城市。"
-            } catch is CancellationError { searchMessage = "已取消，没有修改城市。" }
-            catch { searchMessage = "查询失败，没有修改城市；请稍后重试。" }
+                searchMessage = values.isEmpty ? "没有找到匹配的城市" : ""
+            } catch is CancellationError {
+                searchMessage = "已取消"
+            } catch {
+                searchMessage = "查询失败，请重试。"
+            }
         }
     }
 }

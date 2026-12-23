@@ -189,6 +189,50 @@ def test_candidate_thumbnail_does_not_install_or_change_live_screen(short_tmp, s
         assert len(backend.shows) == 1 and backend.shows[0].tobytes() == current
 
 
+def test_candidate_preview_result_carries_cleaned_pet_metadata(short_tmp):
+    candidate = short_tmp / "candidate"
+    candidate.mkdir()
+    (candidate / "pet.json").write_text(json.dumps({
+        "id": "candidate", "displayName": "  Pretty\n  Pet  ",
+        "description": "  first\nsecond\x00  ", "author": "Someone", "kind": "character",
+        "tags": ["a", "A", 3, "b" * 50, "c", "d", "e", "f", "g", "h", "i"],
+        "vibes": ["calm", {"x": 1}],
+        "spriteVersionNumber": 1, "spritesheetPath": "sprite.png",
+    }), encoding="utf-8")
+    Image.new("RGBA", (1536, 1872), "green").save(candidate / "sprite.png")
+    output = []
+    backend = ControlledBackend()
+    daemon = make_controlled(short_tmp / "pet.sock", backend, output,
+                             preview_directory=short_tmp / "previews")
+    with running(daemon):
+        wait_until(lambda: len(backend.shows) == 1)
+        submit(daemon, "preview", scene="idle", petPath=str(candidate), thumbnail=True)
+        wait_until(lambda: result(output) is not None)
+    message = result(output)
+    assert message["ok"] is True
+    assert message["name"] == "Pretty Pet"
+    assert message["description"] == "first second"
+    assert message["author"] == "Someone"
+    assert message["kind"] == "character"
+    assert message["tags"] == ["a", "b" * 32, "c", "d", "e", "f", "g", "h"]
+    assert message["vibes"] == ["calm"]
+    assert "path" not in message and "image" not in message
+
+
+def test_builtin_preview_result_has_builtin_metadata(short_tmp):
+    output = []
+    daemon = make_controlled(short_tmp / "pet.sock", ControlledBackend(), output,
+                             preview_directory=short_tmp / "previews")
+    with running(daemon):
+        submit(daemon, "preview", scene="idle", thumbnail=True)
+        wait_until(lambda: result(output) is not None)
+    message = result(output)
+    assert message["ok"] is True
+    assert message["name"] == "内置橘猫"
+    assert message["description"]
+    assert message["tags"] == [] and message["vibes"] == []
+
+
 @pytest.mark.parametrize("path", ["relative", "", "/missing", "/tmp/\x00bad", 1, []])
 def test_candidate_preview_rejects_invalid_path_without_files(short_tmp, path):
     output = []

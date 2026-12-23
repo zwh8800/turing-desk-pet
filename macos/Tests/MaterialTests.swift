@@ -86,7 +86,7 @@ private func testMissingMaterialRecovery(supervisor: CoreSupervisor, installed: 
     view.cacheDisplay(in: view.bounds, to: bitmap)
     let rendered = try SupervisorTests.recognizedText(bitmap).joined().filter { !$0.isWhitespace && !$0.isPunctuation }
     precondition(rendered.contains("启动失败") && rendered.contains("已停止自动重试"), rendered)
-    precondition(rendered.contains("恢复内置橘猫配置并重启") && rendered.contains("原始素材与文件保留"), rendered)
+    precondition(rendered.contains("恢复内置橘猫"), rendered)
     let screenshot = URL(fileURLWithPath: "build/settings-previews/missing-material.png")
     try bitmap.representation(using: .png, properties: [:])!.write(to: screenshot, options: .atomic)
     try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: screenshot.path)
@@ -95,7 +95,7 @@ private func testMissingMaterialRecovery(supervisor: CoreSupervisor, installed: 
     var expected = original
     expected.petPath = nil
     expected.revision += 1
-    try await SupervisorTests.waitFor { supervisor.state == .running && supervisor.screenText == "PNG 假屏幕"
+    try await SupervisorTests.waitFor { supervisor.state == .running && supervisor.screenText == "离线预览"
         && supervisor.snapshot?.displayedRevision == expected.revision }
     precondition(supervisor.configuration.desired == expected && ConfigurationStore(directory: directory).desired == expected)
     let restored = try await supervisor.makePreview(scene: "idle", thumbnail: true)
@@ -139,7 +139,7 @@ private func testRetrySavedMaterial(supervisor: CoreSupervisor, installed: Insta
     precondition(savedInode != nil && savedTime != nil && (savedAttributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
     precondition(supervisor.configuration.desired == expected && ConfigurationStore(directory: directory).desired == expected)
     precondition(supervisor.state == .running && supervisor.snapshot?.activeRevision == before.revision
-        && supervisor.snapshot?.displayedRevision == before.revision && supervisor.configurationStateText == "已保存，尚未生效；可重试。")
+        && supervisor.snapshot?.displayedRevision == before.revision && supervisor.configurationStateText == "已保存，尚未生效。")
     let retained = try await supervisor.makePreview(scene: "idle", thumbnail: true)
     defer { try? manager.removeItem(at: retained) }
     let retainedBytes = try Data(contentsOf: retained)
@@ -149,7 +149,7 @@ private func testRetrySavedMaterial(supervisor: CoreSupervisor, installed: Insta
     supervisor.retryConfiguration()
     try await SupervisorTests.waitFor { !supervisor.applyingConfiguration && supervisor.snapshot?.displayedRevision == expected.revision }
     precondition(supervisor.snapshot?.activeRevision == expected.revision && supervisor.configuration.desired == expected
-        && supervisor.configurationStateText == "已生效并显示 · revision \(expected.revision)")
+        && supervisor.configurationStateText == "已生效")
     let retryBytes = try Data(contentsOf: url)
     let retryAttributes = try manager.attributesOfItem(atPath: url.path)
     precondition(retryBytes == savedBytes && retryAttributes[.systemFileNumber] as? NSNumber == savedInode
@@ -176,7 +176,7 @@ func testManagedMaterialLibrary(supervisor: CoreSupervisor, directory: URL) asyn
     let builtinPreview = try await supervisor.makePreview(scene: "idle", thumbnail: true)
     defer { try? FileManager.default.removeItem(at: builtinPreview) }
     let builtin = try Data(contentsOf: builtinPreview)
-    let thumbnail = try await supervisor.makePreview(scene: "idle", pet: source, thumbnail: true)
+    let thumbnail = try await supervisor.makePreview(scene: "idle", pet: .path(source), thumbnail: true)
     defer { try? FileManager.default.removeItem(at: thumbnail) }
     let thumbnailData = try PetLibrary.readFile(thumbnail, limit: 1024 * 1024)
     let thumbnailBitmap = NSBitmapImageRep(data: thumbnailData)!

@@ -134,7 +134,7 @@ final class HookInstaller {
             let document = try document(data)
             _ = try Self.merge(document, command: command, ownedCommands: [], install: false)
             guard let record = try record(Self.read(recordURL, limit: 4096)) else {
-                return data == nil ? "未发现 hooks.json；尚未配置" : "发现 hooks.json；未发现本应用安装记录，旧条目不会自动认领"
+                return "未配置"
             }
             let hooks = document["hooks"] as? [String: Any] ?? [:]
             let configured = Self.events.allSatisfy { event in
@@ -145,8 +145,8 @@ final class HookInstaller {
                     }
                 }
             }
-            return configured ? "六类 hooks 已配置；需在宿主审核 / 重载并验证" : "安装记录存在，但配置不匹配；可修复，不代表宿主在线"
-        } catch { return "无法读取或配置格式异常；保留原文件，禁止覆盖" }
+            return configured ? "已安装，待审核" : "配置不完整，可修复"
+        } catch { return "配置无法读取，未作修改。" }
     }
 
     func update(install: Bool, replacingLegacyCommand: String? = nil) throws {

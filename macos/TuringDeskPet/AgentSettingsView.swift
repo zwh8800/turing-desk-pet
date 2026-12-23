@@ -72,8 +72,8 @@ struct DSHPluginPackage {
 struct AgentSettingsView: View {
     @ObservedObject var supervisor: CoreSupervisor
     @AppStorage("codexHome") private var customHome = ""
-    @State private var configurationStatus = "尚未检测"
-    @State private var detection = "尚未检测"
+    @State private var configurationStatus = "检测中"
+    @State private var detection = "检测中"
     @State private var message = ""
     @State private var confirmation: Bool?
     @State private var pluginURL: URL?
@@ -89,90 +89,73 @@ struct AgentSettingsView: View {
                       executable: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/hook/pet-hook"))
     }
     private var installed: Bool { Bundle.main.bundleURL.path == "/Applications/Turing 桌宠.app" }
-    private let codexSteps = "在 Codex 桌面设置 → Hooks，或交互式 CLI 输入 /hooks，审核本应用的六类 hooks；必要时重载。然后自行发起一轮真实任务，再检查本次运行事件。不要修改 config.toml 的 notify。"
 
     var body: some View {
         Group {
             Section("宿主检测") {
-                Text(detection).foregroundStyle(.secondary)
+                LabeledContent("已发现", value: detection)
                 Button("重新检测") { refresh() }
-                Text("只检查已运行应用、系统与用户应用目录，以及常见 Codex CLI 路径；其他 CLI 环境未知。没有近期事件不能判断宿主离线。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Codex 接入") {
-                LabeledContent("目标 CODEX_HOME", value: home.path)
+            Section("Codex") {
+                LabeledContent("配置目录") {
+                    Text(home.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                }
                 HStack {
-                    Button("选择自定义目录…") { chooseHome() }
-                    Button("使用默认目录") { customHome = ""; refresh() }.disabled(customHome.isEmpty)
+                    Button("选择目录…") { chooseHome() }
+                    Button("恢复默认") { customHome = ""; refresh() }.disabled(customHome.isEmpty)
                 }
-                Text(configurationStatus).foregroundStyle(.secondary)
-                if let legacyCommand {
-                    Toggle("配置时替换下方精确匹配的旧版命令", isOn: $replaceLegacy)
-                    Text(legacyCommand).font(.caption).textSelection(.enabled)
-                    Text("由已校验的旧 plist 或迁移备份推导，只替换完整命令与字段都匹配的六类条目；不会按路径子串删除。默认不替换。")
-                        .font(.caption).foregroundStyle(.secondary)
+                LabeledContent("状态", value: configurationStatus)
+                if legacyCommand != nil {
+                    Toggle("同时替换旧版命令", isOn: $replaceLegacy)
                 }
-                Button("配置 / 修复 Codex hooks…") { confirmation = true }.disabled(!installed)
-                Button("移除本应用的 Codex hooks…", role: .destructive) { confirmation = false }.disabled(!installed)
-                if !installed { Text("请先安装到 /Applications/Turing 桌宠.app；开发副本不能写入长期 hook 路径。") }
-                Text("将写入 UserPromptSubmit、PermissionRequest、PostToolUse、Stop、Interrupt、SessionEnd。保留其他 hooks 与顶层字段；原文件先备份，异常格式或并发修改拒绝覆盖。只移除有本应用记录且精确匹配的条目，旧脚本条目不自动认领。")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text(codexSteps).font(.caption)
-                Button("复制审核与验证步骤") { copy(codexSteps) }
+                HStack {
+                    Button("安装 / 修复 hooks…") { confirmation = true }.disabled(!installed)
+                    Button("移除 hooks…", role: .destructive) { confirmation = false }.disabled(!installed)
+                }
+                if !installed { Text("需安装到“应用程序”文件夹").foregroundStyle(.secondary) }
             }
-            .alert(confirmation == true ? "写入 Codex hooks？" : "移除本应用的 hooks？",
-                   isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })) {
-                Button("取消", role: .cancel) { confirmation = nil }
-                Button(confirmation == true ? "写入配置" : "移除条目", role: confirmation == true ? nil : .destructive) {
-                    guard let install = confirmation else { return }
-                    confirmation = nil
-                    do {
-                        try hook.update(install: install, replacingLegacyCommand: replaceLegacy ? legacyCommand : nil)
-                        message = install ? "配置操作完成；请在 Codex 审核并做真实回合验证。" : "已移除记录中的精确匹配条目；其他配置保留。"
-                    } catch HookInstaller.Failure.notInstalled { message = "未安装到固定位置，未修改配置。" }
-                    catch { message = "配置操作未完成；请检查格式、权限或并发修改，原备份与其他条目保留。" }
-                    refresh()
-                }
-            } message: {
-                Text("目标：\(home.path)/hooks.json。\(confirmation == true ? "会备份原文件并合并六类条目；之后仍须宿主审核。" : "只删除本应用记录中的精确条目，不恢复整份旧备份，不动 notify。")\(confirmation == true && replaceLegacy ? " 已选择替换上方完整匹配的旧版命令；其他旧条目保留。" : "")")
-            }
-            Section("DSH 接入") {
-                Button("准备插件并引导安装") {
+            Section("DSH") {
+                Button("准备插件目录") {
                     do {
                         pluginURL = try DSHPluginPackage(source: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/dsh-plugin"),
                             directory: supervisor.configuration.directory.appendingPathComponent("integrations/dsh")).prepare()
-                        message = "已准备稳定的本地插件目录；尚未安装到 DSH。"
-                    } catch { message = "插件准备失败；未修改 DSH。" }
+                        message = "插件目录已准备好。"
+                    } catch {
+                        message = "插件目录准备失败。"
+                        pluginURL = nil
+                    }
                 }
                 if let pluginURL {
                     Text(pluginURL.path).font(.caption).textSelection(.enabled)
                     HStack {
-                        Button("在 Finder 显示插件") { NSWorkspace.shared.activateFileViewerSelecting([pluginURL]) }
-                        Button("复制插件路径") { copy(pluginURL.path) }
+                        Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([pluginURL]) }
+                        Button("复制路径") { copy(pluginURL.path) }
                     }
+                    Text("通过 DSH 插件管理器安装此目录。").foregroundStyle(.secondary)
                 }
-                Text("在 DSH 的官方插件管理器中使用目录安装入口，选择准备好的插件目录，按宿主提示安装 / 重载；随后自行发起真实任务、审批和提问。卸载也在官方插件管理器完成。")
-                Text("未核实独立 App 可调用的官方安装接口，因此这里不声称自动安装；不写 DSH profile、不改安装目录、不绕过认证。旧版已工作的 v1 插件可继续发送事件。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
-            Section("本次运行证据 · 非完整宿主验收") {
-                ForEach(["dsh", "codex"], id: \.self) { source in
-                    if let event = supervisor.snapshot?.sources[source] {
-                        LabeledContent(source == "dsh" ? "DSH" : "Codex") {
-                            VStack(alignment: .trailing) {
-                                Text(event.event)
-                                Text(Date(timeIntervalSince1970: event.receivedAt), style: .time)
-                            }
-                        }
-                    } else {
-                        LabeledContent(source == "dsh" ? "DSH" : "Codex", value: "本次核心尚未收到事件")
-                    }
+            if !message.isEmpty {
+                Section { Text(message).foregroundStyle(.secondary) }
+            }
+        }
+        .onAppear { refresh() }
+        .alert(confirmation == true ? "安装 Codex hooks？" : "移除 Codex hooks？",
+               isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })) {
+            Button("取消", role: .cancel) { confirmation = nil }
+            Button(confirmation == true ? "安装" : "移除", role: confirmation == true ? nil : .destructive) {
+                guard let install = confirmation else { return }
+                confirmation = nil
+                do {
+                    try hook.update(install: install, replacingLegacyCommand: replaceLegacy ? legacyCommand : nil)
+                    message = install ? "hooks 已安装，请在 Codex 中审核。" : "hooks 已移除。"
+                } catch HookInstaller.Failure.notInstalled {
+                    message = "未修改配置"
+                } catch {
+                    message = "操作未完成，原配置未修改。"
                 }
-                Text("收到事件只证明传输链路；审批 / 提问不干扰、结束 / 失败以及 CLI / 桌面行为仍须分别真实验证。")
-                    .font(.caption).foregroundStyle(.secondary)
-                if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+                refresh()
             }
-        }.onAppear { refresh() }
+        }
     }
 
     private func refresh() {
@@ -180,8 +163,8 @@ struct AgentSettingsView: View {
         let migration = LegacyMigration(directory: supervisor.configuration.directory.appendingPathComponent("migration"))
         legacyCommand = migration.legacyHookCommand()
         if legacyCommand == nil { replaceLegacy = false }
-        let hosts = ["codex": "Codex", "dsh": "DSH（DeepSeek Harness）", "deepseek harness": "DSH（DeepSeek Harness）"]
-        let running = NSWorkspace.shared.runningApplications.compactMap { app in
+        let hosts = ["codex": "Codex", "dsh": "DSH", "deepseek harness": "DSH"]
+        let running = NSWorkspace.shared.runningApplications.compactMap { app -> String? in
             if app.bundleIdentifier == "com.deepseek.dsh" { return hosts["dsh"] }
             return app.localizedName.flatMap { hosts[$0.lowercased()] }
         }
@@ -193,10 +176,11 @@ struct AgentSettingsView: View {
         let cli = ["/opt/homebrew/bin/codex", "/usr/local/bin/codex",
                    FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/codex").path]
             .contains { FileManager.default.isExecutableFile(atPath: $0) }
-        let names = Array(Set(found + running)).sorted()
-        detection = (names.isEmpty ? "未在检测范围发现 DSH / Codex 应用" : "发现：" + names.joined(separator: "、"))
-            + (cli ? "；发现常见路径 Codex CLI" : "；常见路径未发现 Codex CLI")
+        var observed = Set(found + running)
+        if cli { observed.insert("Codex CLI") }
+        detection = observed.isEmpty ? "未发现" : observed.sorted().joined(separator: "、")
     }
+
     private func chooseHome() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -207,6 +191,7 @@ struct AgentSettingsView: View {
             if response == .OK, let url = panel.url { customHome = url.path; refresh() }
         }
     }
+
     private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
