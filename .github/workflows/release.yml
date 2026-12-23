@@ -39,6 +39,20 @@ jobs:
             --package "build/DerivedData/Build/Products/Release/Turing 桌宠.app" \
             --output build/release
 
+      - name: 诊断核心构建记录
+        if: failure()
+        run: |
+          .venv/bin/python - <<'PY'
+          import ast, pathlib
+          toc = pathlib.Path("build/pyinstaller/pet-core/Analysis-00.toc")
+          if toc.exists():
+              for section in ast.literal_eval(toc.read_text()):
+                  if isinstance(section, list):
+                      for entry in section:
+                          if isinstance(entry, tuple) and len(entry) == 3 and entry[2] == "BINARY":
+                              print(entry[0], "<-", entry[1])
+          PY
+
       - name: 发布 GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
