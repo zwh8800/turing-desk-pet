@@ -59,3 +59,12 @@ jobs:
               --title "$GITHUB_REF_NAME" \
               --notes "macOS 26 arm64 安装包。当前为 ad hoc 签名，未做 Developer ID 签名和 Apple 公证；首次打开可能需要到「系统设置 → 隐私与安全性」中放行。"
           fi
+          # GitHub 会清洗附件名里的中文，用 label 保留原始中文文件名
+          asset="$(basename "$dmg")"
+          asset_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+            --jq '.assets[] | select(.name | endswith(".dmg")) | .id' | head -n 1)"
+          if [ -n "$asset_id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" \
+              -f "label=$asset" >/dev/null
+            echo "附件显示名：$asset"
+          fi
