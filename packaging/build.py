@@ -114,7 +114,7 @@ def build_notices(libusb: Path, python_license: Path, libusb_license: Path) -> P
 def build_core(libusb: Path) -> Path:
     if not libusb.is_file():
         raise ValueError("未找到 libusb，请用 --libusb 指定构建用动态库；运行时不依赖 Homebrew。")
-    run("/usr/bin/lipo", "-verify_arch", "arm64", str(libusb))
+    run("/usr/bin/lipo", str(libusb), "-verify_arch", "arm64")
     environment = dict(os.environ, TURING_LIBUSB_PATH=str(libusb.resolve()))
     run(sys.executable, "-m", "PyInstaller", "--noconfirm",
         "--distpath", str(BUILD / "core"), "--workpath", str(BUILD / "pyinstaller"),

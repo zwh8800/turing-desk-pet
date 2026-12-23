@@ -110,7 +110,7 @@ def audit(app: Path) -> dict:
         commands = run("/usr/bin/otool", "-l", str(path))
         search = rpaths(commands) + rpaths(run("/usr/bin/otool", "-l", str(executable)))
         roots = [expand_path(name, path, executable, app) for name in search]
-        run("/usr/bin/lipo", "-verify_arch", "arm64", str(path))
+        run("/usr/bin/lipo", str(path), "-verify_arch", "arm64")
         for dependency in dependencies(run("/usr/bin/otool", "-L", str(path)), install_name(commands)):
             check_dependency(dependency)
             if dependency.startswith("@rpath/"):
