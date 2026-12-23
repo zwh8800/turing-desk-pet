@@ -9,6 +9,7 @@ import json
 import platform
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -38,28 +39,31 @@ def check_dependencies() -> None:
 
 
 def build_runtime_notices(destination: Path, components: dict) -> None:
-    libraries = {
-        "libssl.3.dylib": ("OpenSSL", "LICENSE.txt"),
-        "libcrypto.3.dylib": ("OpenSSL", "LICENSE.txt"),
-        "libzstd.1.dylib": ("zstd", "LICENSE"),
-        "libmpdec.4.dylib": ("mpdecimal", "COPYRIGHT.txt"),
-    }
+    libraries = (
+        ("OpenSSL", "LICENSE.txt", re.compile(r"lib(?:ssl|crypto)\.\d+\.dylib"), {"libssl", "libcrypto"}),
+        ("zstd", "LICENSE", re.compile(r"libzstd\.\d+\.dylib"), {"libzstd"}),
+        ("mpdecimal", "COPYRIGHT.txt", re.compile(r"libmpdec\.\d+\.dylib"), {"libmpdec"}),
+    )
     analysis = ast.literal_eval((BUILD / "pyinstaller/pet-core/Analysis-00.toc").read_text())
-    found = set()
+    found: dict[str, set[str]] = {}
     sources = {}
     for section in analysis:
         if not isinstance(section, list):
             continue
         for entry in section:
-            if not isinstance(entry, tuple) or len(entry) != 3 or entry[2] != "BINARY" or entry[0] not in libraries:
+            if not isinstance(entry, tuple) or len(entry) != 3 or entry[2] != "BINARY":
                 continue
-            name, license_name = libraries[entry[0]]
+            for name, license_name, pattern, _ in libraries:
+                if pattern.fullmatch(entry[0]):
+                    break
+            else:
+                continue
             prefix = Path(entry[1]).resolve(strict=True).parent.parent
             if name in sources and sources[name] != (prefix, license_name):
                 raise ValueError(f"{name} 动态库来自不同版本，无法确定对应许可。")
             sources[name] = (prefix, license_name)
-            found.add(entry[0])
-    if found != set(libraries):
+            found.setdefault(name, set()).add(entry[0].split(".", 1)[0])
+    if any(not required <= found.get(name, set()) for name, _, _, required in libraries):
         raise ValueError("核心构建记录缺少预期动态库，无法确定对应许可。")
     for name, (prefix, license_name) in sources.items():
         source = prefix / license_name

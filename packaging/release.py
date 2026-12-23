@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,6 +15,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MAGICS = {bytes.fromhex(value) for value in ("feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca")}
 SYSTEM_PREFIXES = ("/usr/lib/", "/System/Library/")
+RUNTIME_LIBRARIES = (
+    (re.compile(r"lib(?:ssl|crypto)\.\d+\.dylib"), "OpenSSL"),
+    (re.compile(r"libzstd\.\d+\.dylib"), "zstd"),
+    (re.compile(r"libmpdec\.\d+\.dylib"), "mpdecimal"),
+)
 
 
 def run(*arguments: str) -> str:
@@ -95,9 +101,10 @@ def audit(app: Path) -> dict:
     for name in ("pet-core/pet-core", "hook/pet-hook", "dsh-plugin/index.js", "notices/components.json", "notices/libusb-LICENSE.txt", "notices/Python-LICENSE.txt"):
         if not (resources / name).is_file():
             raise ValueError(f"应用缺少资源：{name}")
-    for library, notice in (("libssl.3.dylib", "OpenSSL"), ("libcrypto.3.dylib", "OpenSSL"),
-                            ("libzstd.1.dylib", "zstd"), ("libmpdec.4.dylib", "mpdecimal")):
-        if (resources / "pet-core/_internal" / library).is_file():
+    internal = resources / "pet-core/_internal"
+    names = {path.name for path in internal.iterdir() if path.is_file()} if internal.is_dir() else set()
+    for pattern, notice in RUNTIME_LIBRARIES:
+        if any(pattern.fullmatch(name) for name in names):
             license_path = resources / "notices" / f"{notice}-LICENSE.txt"
             if not license_path.is_file() or license_path.stat().st_size == 0:
                 raise ValueError(f"应用缺少 {notice} 动态库的许可文本")

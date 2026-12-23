@@ -140,7 +140,7 @@ def test_release_requires_explicit_valid_identity_for_notarization(tmp_path):
     assert not (tmp_path / "output").exists()
 
 
-def runtime_notice_fixture(tmp_path, monkeypatch):
+def runtime_notice_fixture(tmp_path, monkeypatch, openssl_major="3", openssl_version="3.6.3"):
     directory = tmp_path / "build"
     analysis = directory / "pyinstaller/pet-core/Analysis-00.toc"
     analysis.parent.mkdir(parents=True)
@@ -149,8 +149,8 @@ def runtime_notice_fixture(tmp_path, monkeypatch):
     records = []
     prefixes = {}
     for library, component, version, license_name in (
-        ("libssl.3.dylib", "OpenSSL", "3.6.3", "LICENSE.txt"),
-        ("libcrypto.3.dylib", "OpenSSL", "3.6.3", "LICENSE.txt"),
+        (f"libssl.{openssl_major}.dylib", "OpenSSL", openssl_version, "LICENSE.txt"),
+        (f"libcrypto.{openssl_major}.dylib", "OpenSSL", openssl_version, "LICENSE.txt"),
         ("libzstd.1.dylib", "zstd", "1.5.7_1", "LICENSE"),
         ("libmpdec.4.dylib", "mpdecimal", "4.0.1", "COPYRIGHT.txt"),
     ):
@@ -198,6 +198,14 @@ def test_runtime_notices_require_all_expected_libraries(tmp_path, monkeypatch):
         build.build_runtime_notices(destination, {})
 
 
+def test_runtime_notices_accept_newer_openssl_major(tmp_path, monkeypatch):
+    _, destination, _, prefixes = runtime_notice_fixture(tmp_path, monkeypatch, "4", "4.0.3")
+    components = {}
+    build.build_runtime_notices(destination, components)
+    assert components["OpenSSL"] == "4.0.3"
+    assert (destination / "OpenSSL-LICENSE.txt").read_bytes() == (prefixes["OpenSSL"][0] / "LICENSE.txt").read_bytes()
+
+
 def test_runtime_notices_reject_mixed_openssl_versions(tmp_path, monkeypatch):
     analysis, destination, records, _ = runtime_notice_fixture(tmp_path, monkeypatch)
     source = tmp_path / "sources/OpenSSL/other-version/lib/libcrypto.3.dylib"
@@ -209,8 +217,9 @@ def test_runtime_notices_reject_mixed_openssl_versions(tmp_path, monkeypatch):
         build.build_runtime_notices(destination, {})
 
 
-@pytest.mark.parametrize("library,component", [("libssl.3.dylib", "OpenSSL"), ("libcrypto.3.dylib", "OpenSSL"),
-                                              ("libzstd.1.dylib", "zstd"), ("libmpdec.4.dylib", "mpdecimal")])
+@pytest.mark.parametrize("library,component", [("libssl.3.dylib", "OpenSSL"), ("libcrypto.4.dylib", "OpenSSL"),
+                                              ("libzstd.1.dylib", "zstd"), ("libzstd.2.dylib", "zstd"),
+                                              ("libmpdec.4.dylib", "mpdecimal"), ("libmpdec.5.dylib", "mpdecimal")])
 @pytest.mark.parametrize("empty", [False, True])
 def test_release_rejects_runtime_library_without_license(tmp_path, library, component, empty):
     app = tmp_path / "App"
