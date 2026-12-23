@@ -15,11 +15,6 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v7
 
-      - name: 安装 Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-
       - name: 检查 tag 与 Info.plist 版本一致
         run: |
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' macos/TuringDeskPet/Info.plist)"
@@ -31,15 +26,16 @@ jobs:
 
       - name: 安装构建依赖
         run: |
-          brew install libusb
-          python -m pip install --upgrade pip
-          python -m pip install -e '.[packaging]'
-          python -m pip install -r packaging/requirements-build.txt
+          brew install libusb python@3.14
+          /opt/homebrew/opt/python@3.14/bin/python3.14 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -e '.[packaging]'
+          .venv/bin/python -m pip install -r packaging/requirements-build.txt
 
       - name: 构建 Release App 和 DMG
         run: |
-          python packaging/build.py --configuration Release
-          python packaging/release.py \
+          .venv/bin/python packaging/build.py --configuration Release
+          .venv/bin/python packaging/release.py \
             --package "build/DerivedData/Build/Products/Release/Turing 桌宠.app" \
             --output build/release
 
