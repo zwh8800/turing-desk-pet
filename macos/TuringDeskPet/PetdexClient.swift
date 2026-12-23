@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CryptoKit
 import Foundation
 
 struct CatalogPet: Decodable, Identifiable {
@@ -152,8 +153,13 @@ final class PetdexCatalog: ObservableObject {
     @Published private(set) var revision = 0
     let cache: URL
     /// 页面上同时展示的形象有限，内存只保留最近使用的这些；旧的由卡片上的按钮按需重载。
+    /// 渲染后的缩略图按图集、配置 URL 和显示倍率写入磁盘，刷新目录或重启应用都无需重新下载。
     let thumbnailLimit = 48
     private var thumbnailOrder: [String] = []
+
+    var thumbnailDirectory: URL {
+        cache.deletingLastPathComponent().appendingPathComponent("thumbnails", isDirectory: true)
+    }
 
     init(cache: URL) {
         self.cache = cache
@@ -212,12 +218,19 @@ final class PetdexCatalog: ObservableObject {
         let result: Result<NSImage, Error>
     }
 
-    /// 为 (可见的) 目录项加载缩略图：跳过已有、已失败和正在加载的项，最多同时下载三个。
-    /// `render` 负责抓取和调用核心生成小场景图；本方法只管理内存缓存与状态。
-    func loadThumbnails(for pets: [CatalogPet], limit: Int = 3,
+    /// 为 (可见的) 目录项加载缩略图：优先读磁盘缓存，未命中才下载并渲染；跳过已失败和正在加载的项，最多同时下载三个。
+    /// `render` 负责抓取和调用核心生成小场景图；本方法只管理缓存与状态。
+    func loadThumbnails(for pets: [CatalogPet], scale: Int = 1, limit: Int = 3,
                         render: @escaping @Sendable (CatalogPet) async throws -> NSImage) async {
-        let pending = pets.filter {
-            thumbnails[$0.id] == nil && !failedThumbnails.contains($0.id) && !loadingThumbnails.contains($0.id)
+        var pending: [CatalogPet] = []
+        for pet in pets {
+            guard thumbnails[pet.id] == nil, !failedThumbnails.contains(pet.id),
+                  !loadingThumbnails.contains(pet.id) else { continue }
+            if let image = readCachedThumbnail(for: pet, scale: scale) {
+                storeThumbnail(image, for: pet.id)
+            } else {
+                pending.append(pet)
+            }
         }
         guard !pending.isEmpty else { return }
         await withTaskGroup(of: ThumbnailOutcome.self) { group in
@@ -238,6 +251,9 @@ final class PetdexCatalog: ObservableObject {
                 switch outcome.result {
                 case .success(let image):
                     storeThumbnail(image, for: id)
+                    if let pet = pending.first(where: { $0.id == id }) {
+                        writeCachedThumbnail(image, for: pet, scale: scale)
+                    }
                 case .failure:
                     if !Task.isCancelled { failedThumbnails.insert(id) }
                 }
@@ -264,5 +280,31 @@ final class PetdexCatalog: ObservableObject {
             }
         }
         thumbnails[id] = image
+    }
+
+    func thumbnailFileURL(for pet: CatalogPet, scale: Int) -> URL {
+        let key = "\(pet.spritesheetUrl.absoluteString)\n\(pet.petJsonUrl.absoluteString)\n\(scale)"
+        let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        return thumbnailDirectory.appendingPathComponent("\(digest).png")
+    }
+
+    private func readCachedThumbnail(for pet: CatalogPet, scale: Int) -> NSImage? {
+        let url = thumbnailFileURL(for: pet, scale: scale)
+        guard let data = try? PetLibrary.readFile(url, limit: 1024 * 1024) else { return nil }
+        return NSImage(data: data)
+    }
+
+    private func writeCachedThumbnail(_ image: NSImage, for pet: CatalogPet, scale: Int) {
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+              let data = bitmap.representation(using: .png, properties: [:]) else { return }
+        let url = thumbnailFileURL(for: pet, scale: scale)
+        do {
+            try FileManager.default.createDirectory(at: thumbnailDirectory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try data.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } catch {
+            // 磁盘缓存失败只影响下次是否重新下载，不打断当前缩略图展示。
+        }
     }
 }

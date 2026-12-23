@@ -62,11 +62,15 @@ struct PetSettingsView: View {
         "\(search)|\(visibleCount)|\(catalog.revision)"
     }
 
+    private var thumbnailScale: Int {
+        displayScale > 1 ? 2 : 1
+    }
+
     /// 目录画廊的渲染入口：下载到独立暂存目录，用核心生成 1x/2x 的空闲小场景图，不改动素材库或当前桌宠。
     private var catalogRenderer: @Sendable (CatalogPet) async throws -> NSImage {
         let library = library
         let supervisor = supervisor
-        let scale = displayScale > 1 ? 2 : 1
+        let scale = thumbnailScale
         return { pet in
             try await library.thumbnail(pet) { stage in
                 try await supervisor.makePreview(scene: "idle", pet: .path(stage), thumbnail: true, scale: scale)
@@ -129,7 +133,7 @@ struct PetSettingsView: View {
                         }
                     }
                     .task(id: catalogKey) {
-                        await catalog.loadThumbnails(for: visiblePets, render: catalogRenderer)
+                        await catalog.loadThumbnails(for: visiblePets, scale: thumbnailScale, render: catalogRenderer)
                     }
                 }
                 if matches.count > visibleCount {
@@ -248,7 +252,7 @@ struct PetSettingsView: View {
 
     private func requestThumbnail(_ pet: CatalogPet) {
         catalog.clearThumbnailFailure(pet.id)
-        Task { await catalog.loadThumbnails(for: [pet], render: catalogRenderer) }
+        Task { await catalog.loadThumbnails(for: [pet], scale: thumbnailScale, render: catalogRenderer) }
     }
 
     private func run(_ operation: @escaping () async throws -> Void) {

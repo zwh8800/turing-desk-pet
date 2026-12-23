@@ -38,6 +38,62 @@ func testCatalogAndWeatherContracts() throws {
     print("原生目录、下载 URL 白名单、素材路径与候选城市协议测试通过")
 }
 
+private final class RenderCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func increment() {
+        lock.lock()
+        count += 1
+        lock.unlock()
+    }
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+}
+
+@MainActor
+func testCatalogThumbnailCache() async throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appendingPathComponent("turing-catalog-cache-\(UUID().uuidString)", isDirectory: true)
+    defer { try? manager.removeItem(at: root) }
+    let cache = root.appendingPathComponent("petdex/manifest.json")
+    let pet = CatalogPet(
+        slug: "cache-test", displayName: "缓存测试", submittedBy: "测试",
+        spritesheetUrl: URL(string: "https://assets.petdex.dev/pets/cache-test/sprite.webp")!,
+        petJsonUrl: URL(string: "https://assets.petdex.dev/pets/cache-test/petjson.json")!)
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 16, pixelsHigh: 16, bitsPerSample: 8,
+                                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                  bytesPerRow: 0, bitsPerPixel: 0)!
+    let image = NSImage(size: NSSize(width: 16, height: 16))
+    image.addRepresentation(bitmap)
+    let renders = RenderCounter()
+
+    let first = PetdexCatalog(cache: cache)
+    await first.loadThumbnails(for: [pet], scale: 2) { _ in
+        renders.increment()
+        return image
+    }
+    let file = first.thumbnailFileURL(for: pet, scale: 2)
+    let attributes = try manager.attributesOfItem(atPath: file.path)
+    precondition(renders.value == 1 && first.thumbnails[pet.id] != nil)
+    precondition(file.path.hasPrefix(first.thumbnailDirectory.path + "/"))
+    precondition((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    let saved = try Data(contentsOf: file)
+    precondition(NSImage(data: saved) != nil)
+
+    let second = PetdexCatalog(cache: cache)
+    await second.loadThumbnails(for: [pet], scale: 2) { _ in
+        renders.increment()
+        return image
+    }
+    precondition(renders.value == 1 && second.thumbnails[pet.id] != nil, "重启后仍重新下载或渲染缩略图")
+    print("目录缩略图写入磁盘缓存，重启后直接复用且不再下载渲染；缓存文件权限 0600")
+}
+
 @MainActor
 func testDSHPluginPreparation(directory: URL) throws {
     let source = directory.appendingPathComponent("plugin-source")

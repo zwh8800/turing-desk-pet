@@ -560,6 +560,7 @@ struct SupervisorTests {
         print("五态 HiDPI 预览 960×640、无效倍率拒绝、配置与状态不变，假屏仍为 480×320")
         try await testPreviewButton(settingsWindow, supervisor: first)
         try testCatalogAndWeatherContracts()
+        try await testCatalogThumbnailCache()
         try testDSHPluginPreparation(directory: directory)
         try await testManagedMaterialLibrary(supervisor: first, directory: directory)
         try await testLocalPickerCancellation(settingsWindow, supervisor: first)
