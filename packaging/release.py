@@ -188,7 +188,7 @@ def package(app: Path, output: Path, identity: str, notary_profile: str | None) 
     report["coreLaunchChecked"] = True
     (destination / "audit.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     (payload / "Applications").symlink_to("/Applications", target_is_directory=True)
-    dmg = destination / f"Turing桌宠-{report['version']}-arm64.dmg"
+    dmg = destination / f"TuringDeskPet-{report['version']}-arm64.dmg"
     run("/usr/bin/hdiutil", "create", "-volname", "Turing 桌宠", "-srcfolder", str(payload), "-format", "UDZO", str(dmg))
     run("/usr/bin/hdiutil", "verify", str(dmg))
     return dmg
