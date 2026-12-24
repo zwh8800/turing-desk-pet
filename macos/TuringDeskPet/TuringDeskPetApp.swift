@@ -8,7 +8,11 @@ struct TuringDeskPetApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            CoreMenu(supervisor: delegate.supervisor, openSettings: delegate.openSettings)
+            CoreMenu(
+                supervisor: delegate.supervisor,
+                openSettings: delegate.openSettings,
+                checkForUpdates: delegate.checkForUpdates
+            )
         } label: {
             Image(nsImage: TerminalCatIcon.image)
                 .renderingMode(.template)
@@ -72,11 +76,16 @@ private enum TerminalCatIcon {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let supervisor = CoreSupervisor()
-    private lazy var settingsWindow = SettingsWindowController(supervisor: supervisor)
+    let updateCoordinator = UpdateCoordinator()
+    private lazy var settingsWindow = SettingsWindowController(
+        supervisor: supervisor,
+        checkForUpdates: { [weak self] in self?.updateCoordinator.checkForUpdates() }
+    )
     private var startupObservation: AnyCancellable?
     private var terminating = false
 
     func openSettings() { settingsWindow.open() }
+    func checkForUpdates() { updateCoordinator.checkForUpdates() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 老版本可能在首次引导未完成时就被日常使用；已有数据目录说明引导早已展示过，
@@ -87,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             UserDefaults.standard.set(true, forKey: "onboardingFinished")
         }
         supervisor.start()
+        updateCoordinator.start()
         if supervisor.state == .conflict || CommandLine.arguments.contains("--show-settings") ||
             (supervisor.previewDirectory == nil && !UserDefaults.standard.bool(forKey: "onboardingFinished")) {
             openSettings()
@@ -122,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 private struct CoreMenu: View {
     @ObservedObject var supervisor: CoreSupervisor
     let openSettings: () -> Void
+    let checkForUpdates: () -> Void
 
     var body: some View {
         Text("Turing 桌宠 · \(supervisor.stateText)")
@@ -147,11 +158,12 @@ private struct CoreMenu: View {
         Button("设置…", action: openSettings).keyboardShortcut(",")
         Button("重启桌宠服务") { supervisor.restart() }
             .disabled(!supervisor.canRestart)
+        Button("检查更新…", action: checkForUpdates)
         Button("关于 Turing 桌宠") {
             NSApp.activate(ignoringOtherApps: true)
             NSApp.orderFrontStandardAboutPanel(options: [
                 .applicationName: "Turing 桌宠",
-                .applicationVersion: "0.2.1",
+                .applicationVersion: AppInfo.version,
             ])
         }
         Divider()

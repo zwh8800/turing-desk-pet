@@ -15,6 +15,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MAGICS = {bytes.fromhex(value) for value in ("feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca")}
 SYSTEM_PREFIXES = ("/usr/lib/", "/System/Library/")
+ADHOC_ENTITLEMENTS = {"com.apple.security.cs.disable-library-validation": True}
+ADHOC_ENTITLEMENTS_FILE = ROOT / "macos" / "TuringDeskPet" / "TuringDeskPet.entitlements"
+NESTED_BUNDLE_SUFFIXES = (".app", ".xpc", ".framework")
+SPARKLE_IDENTIFIERS = {
+    "Contents/Frameworks/Sparkle.framework": "org.sparkle-project.Sparkle",
+    "Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app": "org.sparkle-project.Sparkle.Updater",
+    "Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc": "org.sparkle-project.DownloaderService",
+    "Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc": "org.sparkle-project.InstallerLauncher",
+}
 RUNTIME_LIBRARIES = (
     (re.compile(r"lib(?:ssl|crypto)\.\d+\.dylib"), "OpenSSL"),
     (re.compile(r"libzstd\.\d+\.dylib"), "zstd"),
@@ -39,6 +48,28 @@ def binaries(app: Path) -> list[Path]:
                 if stream.read(4) in MAGICS:
                     result.append(path)
     return sorted(result, key=lambda path: len(path.parts), reverse=True)
+
+
+def nested_bundles(app: Path) -> list[Path]:
+    bundles = [
+        path for path in app.rglob("*")
+        if path.suffix in NESTED_BUNDLE_SUFFIXES and path.is_dir() and not path.is_symlink()
+    ]
+    return sorted(bundles, key=lambda path: (len(path.parts), str(path)), reverse=True)
+
+
+def bundle_identifier(bundle: Path) -> str:
+    result = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=4", str(bundle)],
+                            capture_output=True, text=True, check=True)
+    match = re.search(r"^Identifier=(.+)$", result.stderr, re.MULTILINE)
+    if match is None:
+        raise ValueError(f"无法读取签名标识：{bundle.name}")
+    return match.group(1)
+
+
+def main_app_entitlements(app: Path) -> dict:
+    values = run("/usr/bin/codesign", "-d", "--entitlements", ":-", str(app))
+    return plistlib.loads(values.encode()) if values.strip() else {}
 
 
 def dependencies(output: str, identity: str | None = None) -> list[str]:
@@ -98,7 +129,8 @@ def audit(app: Path) -> dict:
     if info.get("CFBundleIdentifier") != "com.turing-desk-pet.app" or info.get("LSUIElement") is not True:
         raise ValueError("不是预期的菜单栏桌宠应用")
     resources = app / "Contents/Resources"
-    for name in ("pet-core/pet-core", "hook/pet-hook", "dsh-plugin/index.js", "notices/components.json", "notices/libusb-LICENSE.txt", "notices/Python-LICENSE.txt"):
+    for name in ("pet-core/pet-core", "hook/pet-hook", "dsh-plugin/index.js", "notices/components.json",
+                 "notices/libusb-LICENSE.txt", "notices/Python-LICENSE.txt", "notices/Sparkle-LICENSE.txt"):
         if not (resources / name).is_file():
             raise ValueError(f"应用缺少资源：{name}")
     internal = resources / "pet-core/_internal"
@@ -134,16 +166,51 @@ def audit(app: Path) -> dict:
         records.append({"path": str(path.relative_to(app)), "bytes": path.stat().st_size, "sha256": digest})
     if not records:
         raise ValueError("未找到 Mach-O 二进制")
-    run("/usr/bin/codesign", "--verify", "--strict", str(app))
+    bundles = []
+    for bundle in [*nested_bundles(app), app]:
+        run("/usr/bin/codesign", "--verify", "--strict", str(bundle))
+        identifier = bundle_identifier(bundle)
+        bundles.append({"path": str(bundle.relative_to(app)) if bundle != app else ".", "identifier": identifier})
+    identifiers = {record["path"]: record["identifier"] for record in bundles}
+    for path, expected in SPARKLE_IDENTIFIERS.items():
+        if identifiers.get(path) != expected:
+            raise ValueError(f"Sparkle 组件签名标识不符合预期：{path}")
     signature = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=2", str(app)], capture_output=True, text=True, check=True).stderr
+    ad_hoc = "Signature=adhoc" in signature
+    entitlements = main_app_entitlements(app)
+    if ad_hoc and entitlements != ADHOC_ENTITLEMENTS:
+        raise ValueError("ad hoc 签名必须且只能包含 disable-library-validation entitlement")
+    if not ad_hoc and entitlements.get("com.apple.security.cs.disable-library-validation"):
+        raise ValueError("Developer ID 签名不应保留 disable-library-validation entitlement")
     return {"version": info["CFBundleShortVersionString"], "architecture": "arm64", "binaryCount": len(records),
             "bytes": sum(path.stat().st_size for path in app.rglob("*") if path.is_file() and not path.is_symlink()),
-            "adHoc": "Signature=adhoc" in signature, "components": json.loads((resources / "notices/components.json").read_text()),
+            "adHoc": ad_hoc, "entitlements": entitlements, "bundles": bundles,
+            "components": json.loads((resources / "notices/components.json").read_text()),
             "binaries": records, "acceptance": "真实 USB、宿主、登录、完整 UI、干净机器与发行合规仍需独立验收"}
+
+
+def thin_arm64(app: Path) -> None:
+    for path in binaries(app):
+        architectures = run("/usr/bin/lipo", "-archs", str(path)).split()
+        if "arm64" not in architectures:
+            raise ValueError(f"二进制缺少 arm64 架构：{path.relative_to(app)}")
+        if architectures == ["arm64"]:
+            continue
+        mode = path.stat().st_mode
+        thinned = path.with_name(f".{path.name}.arm64")
+        if thinned.exists():
+            thinned.unlink()
+        run("/usr/bin/lipo", "-thin", "arm64", str(path), "-output", str(thinned))
+        thinned.chmod(mode)
+        thinned.replace(path)
 
 
 def sign(app: Path, identity: str) -> None:
     core = app / "Contents/Resources/pet-core/pet-core"
+    if identity == "-" and plistlib.loads(ADHOC_ENTITLEMENTS_FILE.read_bytes()) != ADHOC_ENTITLEMENTS:
+        raise ValueError("ad hoc 签名的 entitlement 文件不符合最小权限要求")
+    # Sparkle 官方组件带 x86_64 slice；发行包只保留 arm64，再重签，避免夹带未审计架构。
+    thin_arm64(app)
     # 临时签名没有共同 Team ID，核心的库验证会拒绝包内 Python。
     for path in binaries(app):
         options = "0" if identity == "-" and path == core else "runtime"
@@ -151,12 +218,17 @@ def sign(app: Path, identity: str) -> None:
         if identity != "-":
             arguments.append("--timestamp")
         run(*arguments, str(path))
-    bundles = sorted(app.rglob("*.framework"), key=lambda path: len(path.parts), reverse=True)
-    for path in [*bundles, app]:
+    for path in nested_bundles(app):
         arguments = ["/usr/bin/codesign", "--force", "--sign", identity, "--options", "runtime"]
         if identity != "-":
             arguments.append("--timestamp")
         run(*arguments, str(path))
+    arguments = ["/usr/bin/codesign", "--force", "--sign", identity, "--options", "runtime"]
+    if identity == "-":
+        arguments += ["--entitlements", str(ADHOC_ENTITLEMENTS_FILE)]
+    else:
+        arguments.append("--timestamp")
+    run(*arguments, str(app))
 
 
 def package(app: Path, output: Path, identity: str, notary_profile: str | None) -> Path:

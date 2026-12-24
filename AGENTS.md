@@ -11,9 +11,11 @@
 - `docs/technical-design.md`：目标、范围、事件协议、状态机、屏幕策略、限制、实施顺序。动代码前先读。
 - `docs/architecture.svg`：组件与数据流；`docs/ui-layout.svg`：屏幕布局草图。
 
-## 当前阶段（2026-12-21）
+## 当前阶段（2026-12-24）
 
 阶段一（`petd` + 屏幕）、阶段二（DSH Host 插件）与阶段四（LaunchAgent）已确认。阶段三（Codex hooks）已实现、单测通过并合并写入 `~/.codex/hooks.json`，待用户在 Codex 审核信任后做交互式 CLI/桌面验收。阶段五（现实日期时间与天气）已实现：顶栏为确认过的方案 A，`petd` 的后台线程刷新天气缓存，主循环读本机时钟与缓存；`launchd/` 用一个无 Dock 图标的 `.app` 包装器（`Turing 桌宠.app`）让登录项显示直观中文名，本机使用用户提供的 `~/Downloads/abg.zip`（第三方素材不入库），待用户确认。阶段六（锁屏与主屏休眠自动开关副屏）已实现：`petd` 每秒检查当前图形会话是否锁屏及主屏是否休眠，锁屏或休眠时发送 `ScreenOff` 并释放 USB，解锁且亮屏后重新初始化并整屏恢复；单测与注入状态的真实 USB 测试通过，待真实锁屏/解锁验收。
+
+自动更新（原生 App 内 Sparkle 2，详见 `docs/auto-update-plan.md`）已实现：Info.plist 配置固定 GitHub Release 清单与生产 Ed25519 公钥，`Updates.swift` 按 24 小时周期与手动入口检查，更新安装必须由用户确认；关于/诊断页版本从 Bundle 读取。打包脚本签名并嵌入 Sparkle、生成并校验 appcast，tag workflow 构建草稿 Release 后核对再发布。生产密钥已生成并离线备份，私钥保存在仅允许 `v*` tag 部署的 GitHub `release` Environment Secret。本机已用测试密钥跑通 ad hoc + Hardened Runtime 的 Sparkle 替换和发布脚本单测；首个正式版本 v0.3.0 的真实发布与后续版本更新生命周期验收记录见方案文档。
 
 ## 不变量
 
@@ -24,7 +26,8 @@
 - **屏幕只有一个写者**：只有 `petd` 打开 USB 屏。整屏刷新约 2–3 秒；只有场景不变时才按 1 fps 刷桌宠局部矩形，场景或文案变化必须整屏重绘。顶栏日期时间/天气变化只按整分钟或缓存变化触发整屏，禁止按秒、按 token 更新或更高频动画。写屏期间把新事件攒起来，下一帧只发最新画面。主屏锁屏或休眠时副屏关闭，解锁且亮屏后才重新打开。
 - **屏幕 quirks**（来自 simple-turing-3.5 实机验证，不要「顺手修正」）：VID:PID `1a86:5722`，interface 1，bulk OUT `0x03`，IN `0x82`；初始化顺序为 HELLO → ScreenOn → 亮度 → 11 字节方向命令（`buf[6] = 103`，反向横屏）；不要在横屏后 Clear，不要发 Reset；每条命令独立 USB transfer，命令与像素数据间隔 10 ms，像素按 4096 字节分块。
 - **亮度与素材**：默认亮度 100%，`-b/--brightness 0-100` 可配；`--pet PATH` 只读本地 Petdex v1/v2 网格或 v3 atlas（目录、`pet.json` 或 zip）。zip 先校验成员路径再解压到临时目录读取并清理；素材路径不得出目录、不联网下载，第三方美术不提交仓库。有动画时只在桌宠矩形内按 1 fps 循环各状态的帧序列，单帧素材保持静止，缺失状态整组回退 `idle`。
-- **本地隐私**：`petd` 只监听 Unix socket（权限 0600）；DSH/Codex 事件、任务/会话/屏幕内容不发网络。唯一联网的是 `petd` 的后台天气线程：向 `myip.ipip.net` 取公网归属城市、向 Open-Meteo 查城市坐标和当前天气（超时 5 秒，不发送宿主数据），原子写 0600 `weather.json`（TTL 2 小时，只含展示字段，不存 IP/坐标）；主循环只读缓存，缺失/过期/损坏显示 `unknown` 图标与「天气 --」，天气失败不影响桌宠。不把 prompt、工具参数、模型输出写日志，只保留显示状态所需的短文本。
+- **本地隐私**：`petd` 只监听 Unix socket（权限 0600）；DSH/Codex 事件、任务/会话/屏幕内容不发网络。`petd` 唯一联网的是后台天气线程：向 `myip.ipip.net` 取公网归属城市、向 Open-Meteo 查城市坐标和当前天气（超时 5 秒，不发送宿主数据），原子写 0600 `weather.json`（TTL 2 小时，只含展示字段，不存 IP/坐标）；主循环只读缓存，缺失/过期/损坏显示 `unknown` 图标与「天气 --」，天气失败不影响桌宠。原生 App 另会通过 Sparkle 读取本仓库 GitHub Release 的更新清单，仅在用户确认安装后下载 DMG；不发送宿主数据。不把 prompt、工具参数、模型输出写日志，只保留显示状态所需的短文本。
+- **更新边界**：更新清单固定为 `https://github.com/zwh8800/turing-desk-pet/releases/latest/download/appcast.xml`，自动检查开启但 `SUAutomaticallyUpdate=false`，安装必须经用户确认；不增加独立更新服务器、更新设置页或静默安装。生产 Ed25519 私钥只存 GitHub `release` Environment Secret 并离线备份，不进仓库、草稿资产、构建日志或命令行；正式 Release 的资产一经发布不改写，补发版本不得把旧版本误设为 latest。真实打 tag、写 Secret、创建或发布 Release 必须取得用户当次明确授权。
 - **不碰已有配置**：不能覆盖 `~/.codex/config.toml` 的 `notify`（被 Computer Use 占用）；不能改 DSH 安装目录或手改 DSH profile；DSH 插件通过官方插件安装流程；Codex hooks 写 `~/.codex/hooks.json`，且需要用户在 Codex 里审核信任；LaunchAgent 安装器只操作 `com.turing-desk-pet.daemon` 和对应 plist，不改旧的 `com.turing.screen.off` 或其他 LaunchAgent。
 - **不做过度抽象**：没有配置界面、插件系统、多屏幕/多平台支持；先跑通「macOS + DSH + Codex + 这块屏」。
 
@@ -33,6 +36,8 @@
 - `pet/`：daemon（socket、状态机、调度、渲染）、屏幕驱动、Petdex 素材加载（`pets.py`）
 - `dsh-plugin/`：DSH Host 插件包
 - `codex-hooks/`：Codex hook 适配入口
+- `macos/`：原生菜单栏应用、Sparkle 自动更新、原生测试与 Codex hook 适配器
+- `packaging/`：核心打包、App/DMG 签名审计、更新清单生成校验与发布脚本
 - `launchd/`：LaunchAgent 安装、卸载脚本与 `Turing 桌宠.app` 后台包装器
 - `assets/`：桌宠素材
 - `docs/`：方案与图（架构变化时同步改文档和 SVG）

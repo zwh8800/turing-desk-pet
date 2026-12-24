@@ -8,7 +8,6 @@ import importlib.metadata
 import json
 import platform
 import os
-import plistlib
 import re
 import shutil
 import subprocess
@@ -19,6 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 DEFAULT_LIBUSB = Path("/opt/homebrew/opt/libusb/lib/libusb-1.0.dylib")
+SPARKLE_VERSION = "2.11.1"
+PACKAGE_RESOLVED = ROOT / "macos" / "TuringDeskPet.xcodeproj" / "project.xcworkspace" / "xcshareddata" / "swiftpm" / "Package.resolved"
 
 
 def run(*arguments: str, env: dict | None = None) -> None:
@@ -79,7 +80,22 @@ def build_runtime_notices(destination: Path, components: dict) -> None:
         components[name] = prefix.name
 
 
-def build_notices(libusb: Path, python_license: Path, libusb_license: Path) -> Path:
+def resolve_sparkle() -> Path:
+    run("/usr/bin/xcodebuild", "-resolvePackageDependencies",
+        "-project", str(ROOT / "macos" / "TuringDeskPet.xcodeproj"), "-scheme", "TuringDeskPet",
+        "-derivedDataPath", str(BUILD / "DerivedData"),
+        "-clonedSourcePackagesDirPath", str(BUILD / "DerivedData" / "SourcePackages"))
+    pins = json.loads(PACKAGE_RESOLVED.read_text())["pins"]
+    sparkle = [pin for pin in pins if pin.get("identity") == "sparkle"]
+    if len(sparkle) != 1 or sparkle[0]["state"].get("version") != SPARKLE_VERSION:
+        raise ValueError(f"Package.resolved 未锁定 Sparkle {SPARKLE_VERSION}")
+    license_path = BUILD / "DerivedData" / "SourcePackages" / "checkouts" / "Sparkle" / "LICENSE"
+    if not license_path.is_file():
+        raise ValueError("缺少锁定版本 Sparkle 的 LICENSE")
+    return license_path
+
+
+def build_notices(libusb: Path, python_license: Path, libusb_license: Path, sparkle_license: Path) -> Path:
     destination = BUILD / "notices"
     if destination.exists():
         shutil.rmtree(destination)
@@ -89,6 +105,8 @@ def build_notices(libusb: Path, python_license: Path, libusb_license: Path) -> P
         if not source.is_file():
             raise ValueError(f"缺少 {name} 许可文件；请用对应 --*-license 参数指定。")
         shutil.copy2(source, destination / f"{name}-LICENSE.txt")
+    shutil.copy2(sparkle_license, destination / "Sparkle-LICENSE.txt")
+    components["Sparkle"] = SPARKLE_VERSION
     for name in ("Pillow", "numpy", "pyusb", "pyinstaller"):
         distribution = importlib.metadata.distribution(name)
         components[name] = distribution.version
@@ -154,37 +172,13 @@ def build_dsh_plugin() -> Path:
     return destination
 
 
-def build_with_clt(core: Path, hook: Path, plugin: Path, notices: Path) -> Path:
-    app = BUILD / "native-clt" / "Turing 桌宠.app"
-    if app.exists():
-        shutil.rmtree(app)
-    contents = app / "Contents"
-    executable_dir = contents / "MacOS"
-    resources = contents / "Resources"
-    executable_dir.mkdir(parents=True, exist_ok=True)
-    resources.mkdir(parents=True, exist_ok=True)
-    sources = sorted((ROOT / "macos" / "TuringDeskPet").glob("*.swift"))
-    run("/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-target", "arm64-apple-macosx26.0",
-        "-parse-as-library", *map(str, sources), "-o", str(executable_dir / "TuringDeskPet"))
-    document = plistlib.loads((ROOT / "macos" / "TuringDeskPet" / "Info.plist").read_bytes())
-    document["CFBundleExecutable"] = "TuringDeskPet"
-    document["CFBundleIdentifier"] = "com.turing-desk-pet.app"
-    (contents / "Info.plist").write_bytes(plistlib.dumps(document))
-    shutil.copytree(core, resources / "pet-core", dirs_exist_ok=True, symlinks=True)
-    shutil.copytree(hook, resources / "hook", dirs_exist_ok=True)
-    shutil.copytree(plugin, resources / "dsh-plugin", dirs_exist_ok=True)
-    shutil.copytree(notices, resources / "notices", dirs_exist_ok=True)
-    shutil.copy2(ROOT / "macos" / "TuringDeskPet" / "AppIcon.icns", resources / "AppIcon.icns")
-    run("/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime", str(app))
-    run("/usr/bin/codesign", "--verify", "--strict", str(app))
-    return app
-
-
 def build_with_xcode(configuration: str = "Debug") -> Path:
     run("/usr/bin/xcodebuild", "-version")
     run("/usr/bin/xcodebuild", "-project", str(ROOT / "macos" / "TuringDeskPet.xcodeproj"),
         "-scheme", "TuringDeskPet", "-configuration", configuration,
-        "-derivedDataPath", str(BUILD / "DerivedData"), "CODE_SIGN_IDENTITY=-", "build")
+        "-derivedDataPath", str(BUILD / "DerivedData"),
+        "-clonedSourcePackagesDirPath", str(BUILD / "DerivedData" / "SourcePackages"),
+        "-onlyUsePackageVersionsFromResolvedFile", "CODE_SIGN_IDENTITY=-", "build")
     return BUILD / "DerivedData" / "Build" / "Products" / configuration / "Turing 桌宠.app"
 
 
@@ -195,8 +189,6 @@ def main() -> int:
     parser.add_argument("--configuration", choices=["Debug", "Release"], default="Debug")
     parser.add_argument("--python-license", type=Path, default=Path(sysconfig.get_path("stdlib")) / "LICENSE.txt")
     parser.add_argument("--libusb-license", type=Path)
-    parser.add_argument("--command-line-tools", action="store_true",
-                        help="用当前 Command Line Tools SDK 临时构建 App；不替代 Xcode 工程验收")
     args = parser.parse_args()
     try:
         BUILD.mkdir(exist_ok=True)
@@ -207,8 +199,11 @@ def main() -> int:
             return 0
         hook = build_hook()
         plugin = build_dsh_plugin()
-        notices = build_notices(args.libusb, args.python_license, args.libusb_license or args.libusb.resolve().parent.parent / "COPYING")
-        app = build_with_clt(core, hook, plugin, notices) if args.command_line_tools else build_with_xcode(args.configuration)
+        sparkle_license = resolve_sparkle()
+        notices = build_notices(args.libusb, args.python_license,
+                                args.libusb_license or args.libusb.resolve().parent.parent / "COPYING",
+                                sparkle_license)
+        app = build_with_xcode(args.configuration)
         print(f"本机开发 App：{app}")
         print("尚未安装、未注册登录项、未修改 Agent 配置；正式分发需要另行签名公证。")
         return 0

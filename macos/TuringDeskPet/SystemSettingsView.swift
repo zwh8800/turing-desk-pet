@@ -124,6 +124,7 @@ struct OnboardingView: View {
 
 struct DiagnosticsView: View {
     @ObservedObject var supervisor: CoreSupervisor
+    var checkForUpdates: (() -> Void)? = nil
     @State private var exportMessage = ""
     private var home: URL { FileManager.default.homeDirectoryForCurrentUser }
     var body: some View {
@@ -133,7 +134,7 @@ struct DiagnosticsView: View {
                 LabeledContent("屏幕", value: supervisor.screenText)
                 LabeledContent("配置", value: supervisor.configurationStateText)
                 LabeledContent("应用位置", value: Bundle.main.bundleURL.path)
-                LabeledContent("版本", value: "0.2.1")
+                LabeledContent("版本", value: AppInfo.version)
                 if !supervisor.detail.isEmpty { Text(supervisor.detail).foregroundStyle(.secondary) }
                 Button("在 Finder 查看数据目录") {
                     NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: supervisor.configuration.directory.path)
@@ -144,6 +145,12 @@ struct DiagnosticsView: View {
                 }
                 Button("导出脱敏诊断…") { export() }
                 if !exportMessage.isEmpty { Text(exportMessage).font(.caption).foregroundStyle(.secondary) }
+            }
+            Section("软件更新") {
+                Button("检查更新…") { checkForUpdates?() }
+                    .disabled(checkForUpdates == nil)
+                Text("默认每天自动检查 GitHub Releases 上的新版本；发现更新后会先询问是否安装。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("许可") {
                 Button("查看随包依赖许可") {
@@ -163,7 +170,7 @@ struct DiagnosticsView: View {
             guard response == .OK, let url = panel.url else { return }
             do {
                 let report = DiagnosticReport(snapshot: supervisor.snapshot, desiredRevision: supervisor.configuration.desired.revision,
-                    weatherEnabled: supervisor.configuration.desired.weatherEnabled, coreState: supervisor.stateText, appVersion: "0.2.1")
+                    weatherEnabled: supervisor.configuration.desired.weatherEnabled, coreState: supervisor.stateText, appVersion: AppInfo.version)
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 encoder.dateEncodingStrategy = .iso8601

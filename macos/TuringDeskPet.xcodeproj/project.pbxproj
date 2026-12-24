@@ -24,6 +24,8 @@
         A00000000000000000000081 = {isa = PBXBuildFile; fileRef = A0000000000000000000002D; };
         A00000000000000000000082 = {isa = PBXBuildFile; fileRef = A0000000000000000000002E; };
         A00000000000000000000083 = {isa = PBXBuildFile; fileRef = A00000000000000000000033; };
+        A00000000000000000000084 = {isa = PBXBuildFile; fileRef = A00000000000000000000034; };
+        A00000000000000000000085 = {isa = PBXBuildFile; productRef = A10000000000000000000002; };
         A00000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuringDeskPetApp.swift; sourceTree = "<group>"; };
         A00000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreSupervisor.swift; sourceTree = "<group>"; };
         A00000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreProtocol.swift; sourceTree = "<group>"; };
@@ -46,6 +48,8 @@
         A0000000000000000000002D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MigrationSettingsView.swift; sourceTree = "<group>"; };
         A0000000000000000000002E = {isa = PBXFileReference; lastKnownFileType = folder; name = "notices"; path = "../build/notices"; sourceTree = "<group>"; };
         A00000000000000000000033 = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+        A00000000000000000000034 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updates.swift; sourceTree = "<group>"; };
+        A00000000000000000000035 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TuringDeskPet.entitlements; sourceTree = "<group>"; };
         A00000000000000000000020 = {
             isa = PBXGroup;
             children = (A00000000000000000000021, A00000000000000000000016, A00000000000000000000028, A0000000000000000000002B, A0000000000000000000002E, A00000000000000000000022);
@@ -53,13 +57,13 @@
         };
         A00000000000000000000021 = {
             isa = PBXGroup;
-            children = (A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000018, A00000000000000000000019, A00000000000000000000023, A00000000000000000000024, A00000000000000000000025, A00000000000000000000026, A00000000000000000000027, A00000000000000000000029, A0000000000000000000002A, A0000000000000000000002C, A0000000000000000000002D, A00000000000000000000033);
+            children = (A00000000000000000000011, A00000000000000000000012, A00000000000000000000013, A00000000000000000000014, A00000000000000000000015, A00000000000000000000018, A00000000000000000000019, A00000000000000000000023, A00000000000000000000024, A00000000000000000000025, A00000000000000000000026, A00000000000000000000027, A00000000000000000000029, A0000000000000000000002A, A0000000000000000000002C, A0000000000000000000002D, A00000000000000000000033, A00000000000000000000034, A00000000000000000000035);
             path = TuringDeskPet;
             sourceTree = "<group>";
         };
         A00000000000000000000022 = {isa = PBXGroup; children = (A00000000000000000000017); name = Products; sourceTree = "<group>"; };
-        A00000000000000000000030 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000004, A00000000000000000000006, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B, A0000000000000000000000C, A0000000000000000000000E, A0000000000000000000000F, A00000000000000000000080, A00000000000000000000081); runOnlyForDeploymentPostprocessing = 0; };
-        A00000000000000000000031 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        A00000000000000000000030 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000004, A00000000000000000000006, A00000000000000000000007, A00000000000000000000008, A00000000000000000000009, A0000000000000000000000A, A0000000000000000000000B, A0000000000000000000000C, A0000000000000000000000E, A0000000000000000000000F, A00000000000000000000080, A00000000000000000000081, A00000000000000000000084); runOnlyForDeploymentPostprocessing = 0; };
+        A00000000000000000000031 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000085); runOnlyForDeploymentPostprocessing = 0; };
         A00000000000000000000032 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000005, A0000000000000000000000D, A00000000000000000000010, A00000000000000000000082, A00000000000000000000083); runOnlyForDeploymentPostprocessing = 0; };
         A00000000000000000000040 = {
             isa = PBXNativeTarget;
@@ -68,6 +72,7 @@
             buildRules = ();
             dependencies = ();
             name = TuringDeskPet;
+            packageProductDependencies = (A10000000000000000000002);
             productName = "Turing 桌宠";
             productReference = A00000000000000000000017;
             productType = "com.apple.product-type.application";
@@ -81,6 +86,7 @@
             hasScannedForEncodings = 0;
             knownRegions = (zh_CN, en, Base);
             mainGroup = A00000000000000000000020;
+            packageReferences = (A10000000000000000000001);
             productRefGroup = A00000000000000000000022;
             projectDirPath = "";
             projectRoot = "";
@@ -104,12 +110,17 @@
                 ARCHS = arm64;
                 CODE_SIGN_IDENTITY = "-";
                 CODE_SIGN_STYLE = Manual;
+                CODE_SIGN_ENTITLEMENTS = TuringDeskPet/TuringDeskPet.entitlements;
                 COPY_PHASE_STRIP = NO;
                 ENABLE_APP_SANDBOX = NO;
                 ENABLE_HARDENED_RUNTIME = YES;
                 EXECUTABLE_NAME = TuringDeskPet;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = TuringDeskPet/Info.plist;
+                LD_RUNPATH_SEARCH_PATHS = (
+                    "@executable_path/../Frameworks",
+                    "@loader_path/../Frameworks",
+                );
                 PRODUCT_BUNDLE_IDENTIFIER = "com.turing-desk-pet.app";
                 PRODUCT_NAME = "Turing 桌宠";
                 SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -122,17 +133,35 @@
                 ARCHS = arm64;
                 CODE_SIGN_IDENTITY = "-";
                 CODE_SIGN_STYLE = Manual;
+                CODE_SIGN_ENTITLEMENTS = TuringDeskPet/TuringDeskPet.entitlements;
                 COPY_PHASE_STRIP = NO;
                 ENABLE_APP_SANDBOX = NO;
                 ENABLE_HARDENED_RUNTIME = YES;
                 EXECUTABLE_NAME = TuringDeskPet;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = TuringDeskPet/Info.plist;
+                LD_RUNPATH_SEARCH_PATHS = (
+                    "@executable_path/../Frameworks",
+                    "@loader_path/../Frameworks",
+                );
                 PRODUCT_BUNDLE_IDENTIFIER = "com.turing-desk-pet.app";
                 PRODUCT_NAME = "Turing 桌宠";
                 SWIFT_OPTIMIZATION_LEVEL = "-O";
             };
             name = Release;
+        };
+        A10000000000000000000001 = {
+            isa = XCRemoteSwiftPackageReference;
+            repositoryURL = "https://github.com/sparkle-project/Sparkle";
+            requirement = {
+                kind = exactVersion;
+                version = 2.11.1;
+            };
+        };
+        A10000000000000000000002 = {
+            isa = XCSwiftPackageProductDependency;
+            package = A10000000000000000000001;
+            productName = Sparkle;
         };
     };
     rootObject = A00000000000000000000050;

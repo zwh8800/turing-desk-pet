@@ -60,11 +60,14 @@ def test_release_audit_checks_every_binary_without_running_app(tmp_path, monkeyp
     resources.mkdir(parents=True)
     info = {"CFBundleIdentifier": "com.turing-desk-pet.app", "LSUIElement": True, "CFBundleShortVersionString": "0.2.0"}
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    for bundle in release.SPARKLE_IDENTIFIERS:
+        (app / bundle).mkdir(parents=True, exist_ok=True)
     files = [app / "Contents/MacOS/TuringDeskPet", resources / "pet-core/pet-core", resources / "hook/pet-hook"]
     for file in files:
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(bytes.fromhex("cffaedfe") + b"fake, never executed")
-    for name in ["dsh-plugin/index.js", "notices/components.json", "notices/libusb-LICENSE.txt", "notices/Python-LICENSE.txt"]:
+    for name in ["dsh-plugin/index.js", "notices/components.json", "notices/libusb-LICENSE.txt",
+                 "notices/Python-LICENSE.txt", "notices/Sparkle-LICENSE.txt"]:
         file = resources / name
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text("{}" if file.suffix == ".json" else "test")
@@ -73,12 +76,21 @@ def test_release_audit_checks_every_binary_without_running_app(tmp_path, monkeyp
         commands.append(arguments)
         if arguments[0].endswith("otool") and arguments[1] == "-L":
             return "binary:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
+        if "--entitlements" in arguments:
+            return plistlib.dumps(release.ADHOC_ENTITLEMENTS).decode()
         return ""
     monkeypatch.setattr(release, "run", run)
-    monkeypatch.setattr(release.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, "", "Signature=adhoc\n"))
+    def inspect_signature(arguments, **kwargs):
+        if arguments[1] == "-dv":
+            bundle = Path(arguments[-1])
+            relative = bundle.relative_to(app).as_posix() if bundle != app else ""
+            identifier = release.SPARKLE_IDENTIFIERS.get(relative, "com.turing-desk-pet.app")
+            return subprocess.CompletedProcess(arguments, 0, "", f"Identifier={identifier}\nSignature=adhoc\n")
+        raise AssertionError(arguments)
+    monkeypatch.setattr(release.subprocess, "run", inspect_signature)
     report = release.audit(app)
     assert report["binaryCount"] == 3 and report["adHoc"] is True
-    assert len([command for command in commands if "--verify" in command]) == 4
+    assert len([command for command in commands if "--verify" in command]) == 8
     assert len(report["binaries"]) == 3 and all(len(binary["sha256"]) == 64 for binary in report["binaries"])
     assert str(tmp_path) not in json.dumps(report)
 
@@ -93,6 +105,7 @@ def test_release_signing_keeps_adhoc_python_core_loadable(tmp_path, monkeypatch,
     framework = app / "Contents/Resources/pet-core/_internal/Python.framework"
     framework.mkdir(parents=True)
     monkeypatch.setattr(release, "binaries", lambda _: [library, core, hook, main])
+    monkeypatch.setattr(release, "thin_arm64", lambda _: None)
     commands = []
     monkeypatch.setattr(release, "run", lambda *arguments: commands.append(arguments))
     release.sign(app, identity)
@@ -101,7 +114,7 @@ def test_release_signing_keeps_adhoc_python_core_loadable(tmp_path, monkeypatch,
         options = command[command.index("--options") + 1]
         assert options == ("0" if identity == "-" and command[-1] == str(core) else "runtime")
         assert ("--timestamp" in command) == (identity != "-")
-        assert "--entitlements" not in command
+        assert ("--entitlements" in command) == (identity == "-" and command[-1] == str(app))
 
 
 @pytest.mark.parametrize("load_fails", [False, True])
@@ -227,7 +240,8 @@ def test_release_rejects_runtime_library_without_license(tmp_path, library, comp
     resources.mkdir(parents=True)
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.turing-desk-pet.app", "LSUIElement": True}))
     for name in ["pet-core/pet-core", "hook/pet-hook", "dsh-plugin/index.js", "notices/components.json",
-                 "notices/libusb-LICENSE.txt", "notices/Python-LICENSE.txt", f"pet-core/_internal/{library}"]:
+                 "notices/libusb-LICENSE.txt", "notices/Python-LICENSE.txt", "notices/Sparkle-LICENSE.txt",
+                 f"pet-core/_internal/{library}"]:
         path = resources / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"fixture, never executed")

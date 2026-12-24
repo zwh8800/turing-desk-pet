@@ -2,6 +2,12 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum AppInfo {
+    static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
+    }
+}
+
 enum SettingsPage: String, CaseIterable, Identifiable {
     case welcome = "开始使用", overview = "概览", screen = "屏幕", pet = "桌宠", weather = "天气"
     case agents = "Agent 接入", general = "通用", migration = "旧版迁移", diagnostics = "诊断与关于"
@@ -53,7 +59,7 @@ final class SettingsWindowController: NSWindowController {
     private let selection: SettingsSelection
     private let preview: Bool
 
-    init(supervisor: CoreSupervisor) {
+    init(supervisor: CoreSupervisor, checkForUpdates: (() -> Void)? = nil) {
         preview = supervisor.previewDirectory != nil
         let firstLaunch = !preview && !UserDefaults.standard.bool(forKey: "onboardingFinished")
         let selection = SettingsSelection(page: firstLaunch ? .welcome : .overview)
@@ -65,7 +71,8 @@ final class SettingsWindowController: NSWindowController {
         window.minSize = NSSize(width: 680, height: 480)
         window.isReleasedWhenClosed = false
         window.selectPage = { selection.page = $0 }
-        window.contentView = NSHostingView(rootView: SettingsRootView(supervisor: supervisor, selection: selection))
+        window.contentView = NSHostingView(rootView: SettingsRootView(
+            supervisor: supervisor, selection: selection, checkForUpdates: checkForUpdates))
         window.center()
         super.init(window: window)
     }
@@ -84,13 +91,15 @@ private struct SettingsRootView: View {
     @ObservedObject var supervisor: CoreSupervisor
     @ObservedObject private var store: ConfigurationStore
     @ObservedObject var selection: SettingsSelection
+    let checkForUpdates: (() -> Void)?
     @State private var brightness: Double
     @State private var editingBrightness = false
     @AppStorage("appearance") private var appearance = "system"
 
-    init(supervisor: CoreSupervisor, selection: SettingsSelection) {
+    init(supervisor: CoreSupervisor, selection: SettingsSelection, checkForUpdates: (() -> Void)?) {
         self.supervisor = supervisor
         self.selection = selection
+        self.checkForUpdates = checkForUpdates
         store = supervisor.configuration
         _brightness = State(initialValue: Double(supervisor.configuration.desired.brightness))
     }
@@ -115,7 +124,7 @@ private struct SettingsRootView: View {
                 case .agents: AgentSettingsView(supervisor: supervisor)
                 case .general: GeneralSettingsView { selection.page = .welcome }
                 case .migration: MigrationSettingsView(supervisor: supervisor)
-                case .diagnostics: DiagnosticsView(supervisor: supervisor)
+                case .diagnostics: DiagnosticsView(supervisor: supervisor, checkForUpdates: checkForUpdates)
                 case .overview: overview
                 case .screen: screen
                 case .pet: PetSettingsView(supervisor: supervisor)

@@ -1,28 +1,28 @@
-name: 发布 DMG
+name: 发布 DMG 与更新清单
 
 on:
   push:
     tags:
-      - "**"
+      - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: macos-26
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
 
-      - name: 检查 tag 与 Info.plist 版本一致
+      - name: 检查标签与版本
         run: |
-          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' macos/TuringDeskPet/Info.plist)"
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$tag" != "$version" ]; then
-            echo "tag ${GITHUB_REF_NAME} 与 Info.plist 版本 ${version} 不一致" >&2
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "发布工作流只能由标签触发" >&2
             exit 1
           fi
+          version="$(python3 packaging/publish.py check-version --tag "$GITHUB_REF_NAME")"
+          echo "version=$version" >> "$GITHUB_ENV"
 
       - name: 安装构建依赖
         run: |
@@ -39,23 +39,80 @@ jobs:
             --package "build/DerivedData/Build/Products/Release/Turing 桌宠.app" \
             --output build/release
 
-      - name: 发布 GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+      - name: 整理待发布 DMG
         run: |
-          dmg="$(find build/release -name '*.dmg' -type f)"
-          if [ -z "$dmg" ]; then
-            echo "未找到 DMG" >&2
+          dmg_name="TuringDeskPet-${version}-arm64.dmg"
+          dmg="$(find build/release -type f -name "$dmg_name")"
+          if [ -z "$dmg" ] || [ "$(printf '%s\n' "$dmg" | wc -l | tr -d ' ')" -ne 1 ]; then
+            echo "未找到唯一的 ${dmg_name}" >&2
             exit 1
           fi
-          shasum -a 256 "$dmg"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$dmg" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "$dmg" \
-              --verify-tag \
-              --generate-notes \
-              --title "$GITHUB_REF_NAME" \
-              --notes "macOS 26 arm64 安装包。当前为 ad hoc 签名，未做 Developer ID 签名和 Apple 公证；首次打开可能需要到「系统设置 → 隐私与安全性」中放行。"
+          mkdir -p build/artifacts
+          cp "$dmg" "build/artifacts/${dmg_name}"
+          shasum -a 256 "build/artifacts/${dmg_name}"
+
+      - name: 保存构建产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-dmg
+          path: build/artifacts/TuringDeskPet-${{ env.version }}-arm64.dmg
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: macos-26
+    permissions:
+      contents: write
+    environment:
+      name: release
+      url: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ github.ref_name }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 再次检查标签与版本
+        run: |
+          version="$(python3 packaging/publish.py check-version --tag "$GITHUB_REF_NAME")"
+          echo "version=$version" >> "$GITHUB_ENV"
+
+      - name: 取回 DMG
+        uses: actions/download-artifact@v8
+        with:
+          name: release-dmg
+          path: incoming
+
+      - name: 准备官方 Sparkle 工具
+        run: |
+          archive="$RUNNER_TEMP/Sparkle-2.11.1.tar.xz"
+          curl --fail --location --retry 3 --output "$archive" \
+            https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-2.11.1.tar.xz
+          echo "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98  $archive" | shasum -a 256 -c -
+          mkdir -p build/sparkle-tools
+          tar -xJf "$archive" -C build/sparkle-tools ./bin/generate_appcast
+
+      - name: 用发布私钥生成并核对 appcast
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          if [ -z "${SPARKLE_ED_PRIVATE_KEY:-}" ]; then
+            echo "缺少 Environment secret：SPARKLE_ED_PRIVATE_KEY" >&2
+            exit 1
           fi
+          mkdir -p build/publish
+          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | python3 packaging/publish.py appcast \
+            --dmg "incoming/TuringDeskPet-${version}-arm64.dmg" \
+            --output build/publish/appcast.xml \
+            --tools build/sparkle-tools/bin \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$GITHUB_REF_NAME"
+
+      - name: 上传草稿、回读核对并正式发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 packaging/publish.py release \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$GITHUB_REF_NAME" \
+            --dmg "incoming/TuringDeskPet-${version}-arm64.dmg" \
+            --appcast build/publish/appcast.xml
