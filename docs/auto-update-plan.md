@@ -1,6 +1,6 @@
 # 技术方案：应用自动更新
 
-> 状态：应用与发布链路已实现并通过本机预演、脚本测试；生产密钥已配置，首个正式发布与完整更新验收记录见第 7.1 节（方案确认 2026-12-23，实施记录 2026-12-24）
+> 状态：应用与发布链路已实现并通过本机预演、脚本测试；生产密钥已配置，v0.3.0 已正式发布并核对清单、签名与 DMG；后续版本的应用内更新验收待做，记录见第 7.1 节（方案确认 2026-12-23，实施记录 2026-12-24）
 > 适用：原生 macOS 菜单栏应用（macOS 26，arm64）
 > 更新框架：Sparkle 2
 > 更新清单：[appcast.xml](https://github.com/zwh8800/turing-desk-pet/releases/latest/download/appcast.xml)
@@ -241,8 +241,10 @@ Sparkle 使用 Ed25519 签名确认更新包来源。当前 App 是 ad hoc 签�
 - **应用接入**：Xcode 工程通过 Swift Package 锁定 Sparkle `2.11.1`（`revision 7653e0fd5fedeac1951de8059ca891396f8b808c`），Release 构建嵌入完整 `Sparkle.framework`，开启 Hardened Runtime，并仅为当前 ad hoc 发行方式加入 `com.apple.security.cs.disable-library-validation`。`Updates.swift` 集中校验固定清单地址、32 字节 Ed25519 公钥、自动检查配置，再启动 `SPUStandardUpdaterController`；`TuringDeskPetApp.swift` 在启动时接入并连接菜单「检查更新…」，「诊断与关于」页面也增加同一入口，关于窗口和诊断中的版本改为读取 Bundle（当前 `0.3.0`），不再写死旧版本。
 - **打包审计**：`packaging/build.py` 改为生成 Xcode Release App 并带走完整 Sparkle、内嵌核心与许可；`packaging/release.py` 递归签名 Sparkle 的 App/XPC/Updater 等嵌套组件、检查 Mach-O 架构与依赖、核对捆绑许可并生成 DMG。新增 `packaging/publish.py` 完成版本/tag 校验、Ed25519 清单生成与核对、草稿上传回读和正式发布；`.github/workflows/release.yml` 分为无密钥的构建 job 与受 `release` Environment 保护的发布 job。
 - **生产密钥配置**：已生成独立 Ed25519 生产密钥对，公钥写入 `macos/TuringDeskPet/Info.plist` 的 `SUPublicEDKey`，私钥经标准输入写入 GitHub `release` Environment 的 `SPARKLE_ED_PRIVATE_KEY` Secret，并留有仅当前用户可读的离线备份；私钥不进入仓库、构建产物或日志，本记录不保存密钥内容。该 Environment 的部署策略限制为仅 `v*` 类型的标签；`packaging/publish.py appcast` 会在签名前校验私钥与仓库公钥匹配。已用官方 Sparkle `sign_update` 交叉验证公私钥匹配。
-- **本机预演与测试**：`build/sparkle-preflight/` 使用独立测试密钥本地走通 0.3.0 → 0.3.1 的更新下载、Ed25519 验签、替换和重新打开；`build/publish-smoke/final-appcast.xml` 由最终发布脚本对隔离测试 App/测试密钥生成并通过核对。Python 全量 `461 passed`（含打包审计、发布脚本和权限/篡改拒绝用例）；`npm --prefix dsh-plugin test` 21 项通过；`macos/Tests/run.py` 全套通过。Release 构建和打包成功，但这些是本机 ad hoc 与测试密钥的验证，不代表生产发布已验收。
-- **真实环境验收**：在用户明确授权后推送 tag、走完草稿到正式发布并核对 `latest/download/appcast.xml`；人工点验正式 App 的菜单/诊断入口与错误提示；从首个正式版升级到下一版，核对更新请求、替换重启、核心关屏清理、用户数据和宿主接入保留，以及断网、损坏包、错私钥、取消等失败路径与权限边界。
+- **本机预演与测试**：`build/sparkle-preflight/` 使用独立测试密钥本地走通 0.3.0 → 0.3.1 的更新下载、Ed25519 验签、替换和重新打开；`build/publish-smoke/final-appcast.xml` 由最终发布脚本对隔离测试 App/测试密钥生成并通过核对。Python 全量 `463 passed`（含打包审计、发布脚本和权限/篡改拒绝用例）；`npm --prefix dsh-plugin test` 21 项通过；`macos/Tests/run.py` 全套通过。这些本机 ad hoc 与测试密钥的验证不代表完整更新验收已完成。
+- **v0.3.0 正式发布与核对**：用户明确授权后，将 `v0.3.0` 打到 `f0b5ed8` 并推送 tag。发布工作流 `51497392215` 第一次因 GitHub 托管 macOS arm64 runner 容量不足，排队 15 分钟未分配到执行机而取消；重跑的第 2 次尝试中 `build` 成功，`publish` 上传 DMG 与 appcast 草稿后，旧脚本的 `_release_by_tag` 通过 `/releases/tags/{tag}` 查询草稿得到 404（该接口不返回草稿），检查因此失败。修复提交 `f173e92` 改为从分页 Release 列表定位草稿并补单测；随后用修复后脚本对同一草稿回读、核对并正式发布，沿用 CI 构建和签名好的资产。
+- **正式产物核对（2026-12-24）**：Release `v0.3.0`（`https://github.com/zwh8800/turing-desk-pet/releases/tag/v0.3.0`）已公开并设为 latest，不是草稿或预发布；附件为 `TuringDeskPet-0.3.0-arm64.dmg`（23,880,183 字节，SHA-256 `240e30489198d79cbf89659b320ab8220f40ae461ca438c606ce7764febc013d`）与 `appcast.xml`（901 字节，SHA-256 `63de7eae3c1fbdb1e91c056394324c4dd5f15f02157e3cb482a9423f1a0698ed`）。固定地址 `https://github.com/zwh8800/turing-desk-pet/releases/latest/download/appcast.xml` 返回 200，清单只列 0.3.0 且 DMG URL、长度和 Ed25519 签名均通过正式公钥校验；从正式释放下载的 DMG 重新下载后哈希一致，挂载后的 App 版本与固定清单地址正确、自动检查开、自动安装关、内嵌 arm64 Sparkle 2.11.1 及所需 rpaths，`codesign --verify --deep --strict` 通过且为 ad hoc + Hardened Runtime（未做 Developer ID 签名或公证）。`v0.3.0` 标签本身仍指向修复前的 `f0b5ed8`，不移动已发布 tag；后续 tag 使用修复后的脚本。
+- **待验收**：在正式 App 上人工点验菜单与「诊断与关于」页的手动检查入口、错误提示；从 v0.3.0 升级到下一个正式版，核对更新请求、下载验签、替换重启、核心关屏清理、用户数据和宿主接入保留，以及断网、损坏包、错私钥、取消等失败路径与权限边界。v0.2.1 及更早版本不含 Sparkle，首次安装 v0.3.0 仍需手动。
 
 ## 8. 参考
 
