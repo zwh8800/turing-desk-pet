@@ -242,12 +242,15 @@ def _gh(*arguments: str, capture: bool = False) -> subprocess.CompletedProcess:
 
 
 def _release_by_tag(repo: str, tag: str) -> dict | None:
-    result = _gh("api", f"repos/{repo}/releases/tags/{quote(tag, safe='')}", capture=True)
+    # `/releases/tags/{tag}` 不返回草稿；列 Release 才能在上传前发现并续发已有草稿。
+    result = _gh("api", f"repos/{repo}/releases?per_page=100", "--paginate", "--slurp", capture=True)
     if result.returncode != 0:
-        if "HTTP 404" in result.stderr:
-            return None
         raise RuntimeError(f"读取 Release 失败：{result.stderr.strip()}")
-    return json.loads(result.stdout)
+    for page in json.loads(result.stdout):
+        for release in page:
+            if release.get("tag_name") == tag:
+                return release
+    return None
 
 
 def _assets_by_name(release: dict) -> dict[str, dict]:

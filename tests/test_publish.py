@@ -163,6 +163,31 @@ def release_fixture(tmp_path):
     return info, dmg, feed
 
 
+def test_release_lookup_lists_paginated_drafts_and_published_releases(monkeypatch):
+    calls = []
+
+    def fake_gh(*arguments, capture=False):
+        calls.append(arguments)
+        pages = [
+            [{"id": 1, "tag_name": "v0.2.1", "draft": False}],
+            [{"id": 2, "tag_name": "v0.3.0", "draft": True}],
+        ]
+        return subprocess.CompletedProcess(arguments, 0, json.dumps(pages), "")
+
+    monkeypatch.setattr(publish, "_gh", fake_gh)
+    assert publish._release_by_tag(REPO, "v0.3.0") == {"id": 2, "tag_name": "v0.3.0", "draft": True}
+    assert calls == [("api", "repos/zwh8800/turing-desk-pet/releases?per_page=100",
+                      "--paginate", "--slurp")]
+
+
+def test_release_lookup_returns_none_when_tag_has_no_release(monkeypatch):
+    monkeypatch.setattr(
+        publish, "_gh",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, "[[], []]", ""),
+    )
+    assert publish._release_by_tag(REPO, "v0.3.0") is None
+
+
 def test_release_refuses_to_overwrite_published_release(tmp_path, monkeypatch):
     info, dmg, feed = release_fixture(tmp_path)
     monkeypatch.setattr(publish, "_release_by_tag", lambda repo, tag: {"id": 1, "draft": False, "tag_name": tag})
