@@ -193,3 +193,9 @@
 - 用 Xcode 重建了本机 Release（`build/DerivedData/Build/Products/Release/Turing 桌宠.app`），`** BUILD SUCCEEDED **`，`codesign --verify --strict` 通过，包内 `Contents/Resources/AppIcon.icns` 与仓库新 icns 哈希一致。用 `NSWorkspace.shared.icon(forFile:)` 取重建 App 的真实系统图标渲染 512/384/256/128/64/48/32/16 px，并在深浅底核对：系统圆角、投影和奶油纸纹正常，不再出现灰色底板；预览见被忽略的 `build/icon-preview/C-icon-final-sheet.png`。
 - 用户随后要求发新版：`Info.plist` 的 `CFBundleShortVersionString` / `CFBundleVersion` 与 README 当前版本升至 `0.3.1`（提交 `7986327`，在图标提交 `0467297` 之后），`master` 与附注标签 `v0.3.1` 已推送。发布工作流 `51622079573` 前 5 次尝试因 GitHub 托管 macOS 26 arm64 runner 排队超时被取消，第 6 次分配成功，`build` 与 `publish` 均通过，正式 Release `v0.3.1` 已于 2026-12-25 01:42（CST）发布并设为 latest，附件与签名核对详见 [自动更新方案](auto-update-plan.md) 第 7.1 节；tag 未移动、正式资产未改写。
 - 本机未替换 `/Applications/Turing 桌宠.app`（其中仍是运行中的 0.3.0 旧图标与旧构建），未做真实应用内更新验收；工作区原有的 `launchd/Turing 桌宠.app` 删除状态保持不变。
+
+## 9. 2026-12-25 DMG 安装界面底图并发布 0.3.2
+
+- 用户要求像其他 App 的 DMG 一样有漂亮底图，并让 App 与 Applications 图标位置和底图呼应。新增 `packaging/dmg/make_background.py` 生成 660×440 的 1×/2× 底图（奶油纸纹、橘猫、版画墨色标题、从 App 指向 Applications 的虚线箭头与安装提示），`packaging/dmg/build_background.py` 用 `tiffutil` 合成两页 TIFF；仓库保存 `background.png`、`background.tiff` 与模拟 Finder 预览 `preview.png`。`packaging/release.py` 在可写 UDRW 镜像中写入 `.background.tiff`、`.DS_Store` 和 Applications 链接，再压缩为 UDZO 并核对；背景别名放在卷根以避开 `mac_alias` 对嵌套 APFS 目录的 32 位 CNID 限制。`ds_store` 与 `mac_alias` 固定版本并加入构建依赖，打包测试覆盖布局、别名、失败清理与产物。
+- 本机用已挂载的正式 v0.3.0 App 生成临时布局验证包并在 Finder 实际打开，底图、图标与 Applications 位置显示正确；该临时包沿用 v0.3.0 App，所以图标仍是旧版，不是正式 0.3.2 的图标。用户确认无需重做 0.3.1 验证包，要求提交并发布新版。
+- 提交 `c0f82da`（DMG 底图与布局）与 `5d4c79a`（版本升至 0.3.2）已推送，附注标签 `v0.3.2` 指向 `5d4c79a`。工作流 `51783037374` 的 `build` 与 `publish` 均成功，正式 Release `v0.3.2` 已发布并设为 latest；附件大小、SHA-256、Ed25519 签名、App 版本、新图标、签名与卷内布局核对见 [自动更新方案](auto-update-plan.md) 第 7.1 节。本次未替换本机 `/Applications` 中的 App，未做真实应用内更新验收；工作区原有的 `launchd/Turing 桌宠.app` 删除状态保持不变。
