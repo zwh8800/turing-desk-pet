@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import plistlib
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -125,6 +126,8 @@ def test_release_package_checks_signed_core_before_dmg(tmp_path, monkeypatch, lo
     monkeypatch.setattr(release, "audit", lambda _: {"version": "0.2.0"})
     commands = []
     monkeypatch.setattr(release, "run", lambda *args: commands.append(args))
+    layout_mounts = []
+    monkeypatch.setattr(release, "write_dmg_layout", lambda mount: layout_mounts.append(mount))
     def launch(arguments, **kwargs):
         assert arguments[-1] == "--help" and arguments[0].endswith("/pet-core/pet-core")
         assert kwargs["timeout"] == 30 and kwargs["check"] is True
@@ -141,8 +144,75 @@ def test_release_package_checks_signed_core_before_dmg(tmp_path, monkeypatch, lo
     else:
         dmg = release.package(app, output, "-", None)
         assert dmg.name == "TuringDeskPet-0.2.0-arm64.dmg"
-        assert commands[0][1] == "create" and commands[1][1] == "verify"
+        assert [command[1] for command in commands] == ["create", "attach", "detach", "convert", "verify"]
+        assert commands[0][6:8] == ("-format", "UDRW")
+        assert commands[1][commands[1].index("-mountpoint") + 1] == str(dmg.parent / "mnt")
+        assert layout_mounts == [dmg.parent / "mnt"]
+        assert (dmg.parent / "payload" / ".background.tiff").read_bytes() == release.DMG_BACKGROUND.read_bytes()
+        assert not (dmg.parent / "layout-rw.dmg").exists() and not (dmg.parent / "mnt").exists()
         assert json.loads((dmg.parent / "audit.json").read_text())["coreLaunchChecked"] is True
+
+
+def test_release_package_detaches_after_layout_failure(tmp_path, monkeypatch):
+    app = tmp_path / "App"
+    (app / "Contents/Resources").mkdir(parents=True)
+    monkeypatch.setattr(release, "sign", lambda *args: None)
+    monkeypatch.setattr(release, "audit", lambda _: {"version": "0.2.0"})
+    monkeypatch.setattr(release.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, b"", b""))
+    commands = []
+    monkeypatch.setattr(release, "run", lambda *args: commands.append(args))
+    def fail_layout(mount):
+        raise ValueError("底图写入失败")
+    monkeypatch.setattr(release, "write_dmg_layout", fail_layout)
+    with pytest.raises(ValueError, match="底图写入失败"):
+        release.package(app, tmp_path / "output", "-", None)
+    assert [command[1] for command in commands] == ["create", "attach", "detach"]
+    assert commands[-1][2] == "-force"
+    assert not list((tmp_path / "output").rglob("*.dmg"))
+
+
+def test_dmg_layout_metadata_and_mounted_alias(tmp_path, monkeypatch):
+    ds_store = pytest.importorskip("ds_store")
+    pytest.importorskip("mac_alias")
+    background = tmp_path / ".background.tiff"
+    shutil.copyfile(release.DMG_BACKGROUND, background)
+    seen = []
+    class AliasStub:
+        @staticmethod
+        def for_file(path):
+            seen.append(path)
+            return AliasStub()
+        def to_bytes(self):
+            return b"background-alias"
+    monkeypatch.setattr("mac_alias.Alias", AliasStub)
+    release.write_dmg_layout(tmp_path)
+    assert seen == [str(background)]
+    entries = {}
+    with ds_store.DSStore.open(str(tmp_path / ".DS_Store"), "r") as store:
+        for entry in store:
+            entries[entry.filename, entry.code] = entry.value
+    assert entries[".", b"vSrn"] == 1
+    assert entries[".", b"icvl"] == b"icnv"
+    assert entries[".", b"bwsp"]["WindowBounds"] == "{{140, 120}, {660, 440}}"
+    icon_view = entries[".", b"icvp"]
+    assert icon_view["backgroundType"] == 2
+    assert icon_view["backgroundImageAlias"] == b"background-alias"
+    assert icon_view["iconSize"] == 128.0 and icon_view["textSize"] == 13.0
+    assert icon_view["labelOnBottom"] is True and icon_view["showIconPreview"] is True
+    assert entries["Turing 桌宠.app", b"Iloc"] == (180, 214)
+    assert entries["Applications", b"Iloc"] == (480, 214)
+
+
+def test_dmg_background_has_retina_tiff_and_layout_requires_background(tmp_path):
+    Image = pytest.importorskip("PIL.Image")
+    with Image.open(release.DMG_BACKGROUND) as image:
+        assert image.size == release.DMG_WINDOW_SIZE
+        assert image.n_frames == 2
+        image.seek(1)
+        assert image.size == (1320, 880)
+    with pytest.raises(ValueError, match="缺少 DMG 背景图"):
+        release.write_dmg_layout(tmp_path)
+    assert not (tmp_path / ".DS_Store").exists()
 
 
 def test_release_requires_explicit_valid_identity_for_notarization(tmp_path):

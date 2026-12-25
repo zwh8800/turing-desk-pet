@@ -18,6 +18,13 @@ SYSTEM_PREFIXES = ("/usr/lib/", "/System/Library/")
 ADHOC_ENTITLEMENTS = {"com.apple.security.cs.disable-library-validation": True}
 ADHOC_ENTITLEMENTS_FILE = ROOT / "macos" / "TuringDeskPet" / "TuringDeskPet.entitlements"
 NESTED_BUNDLE_SUFFIXES = (".app", ".xpc", ".framework")
+DMG_VOLUME_NAME = "Turing 桌宠"
+DMG_BACKGROUND = ROOT / "packaging" / "dmg" / "background.tiff"
+DMG_WINDOW_ORIGIN = (140, 120)
+DMG_WINDOW_SIZE = (660, 440)
+DMG_ICON_SIZE = 128.0
+DMG_TEXT_SIZE = 13.0
+DMG_ICON_POSITIONS = (("Turing 桌宠.app", (180, 214)), ("Applications", (480, 214)))
 SPARKLE_IDENTIFIERS = {
     "Contents/Frameworks/Sparkle.framework": "org.sparkle-project.Sparkle",
     "Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app": "org.sparkle-project.Sparkle.Updater",
@@ -231,6 +238,56 @@ def sign(app: Path, identity: str) -> None:
     run(*arguments, str(app))
 
 
+def write_dmg_layout(mount: Path) -> None:
+    """在已挂载的安装卷里写 Finder 视图设置；背景 alias 必须指向卷内文件。"""
+    # 背景放在卷根，alias 无需记录嵌套目录的 64 位 CNID（mac_alias 只支持 32 位）。
+    background = mount / ".background.tiff"
+    if not background.is_file():
+        raise ValueError("安装卷缺少 DMG 背景图")
+    from ds_store import DSStore
+    from mac_alias import Alias
+
+    width, height = DMG_WINDOW_SIZE
+    origin_x, origin_y = DMG_WINDOW_ORIGIN
+    bwsp = {
+        "ShowStatusBar": False,
+        "WindowBounds": f"{{{{{origin_x}, {origin_y}}}, {{{width}, {height}}}}}",
+        "ContainerShowSidebar": False,
+        "PreviewPaneVisibility": False,
+        "SidebarWidth": 160,
+        "ShowTabView": False,
+        "ShowToolbar": False,
+        "ShowPathbar": False,
+        "ShowSidebar": False,
+    }
+    icvp = {
+        "viewOptionsVersion": 1,
+        "backgroundType": 2,
+        "backgroundColorRed": 1.0,
+        "backgroundColorGreen": 1.0,
+        "backgroundColorBlue": 1.0,
+        "backgroundImageAlias": Alias.for_file(str(background)).to_bytes(),
+        "gridOffsetX": 0.0,
+        "gridOffsetY": 0.0,
+        "gridSpacing": 100.0,
+        "arrangeBy": "none",
+        "showIconPreview": True,
+        "showItemInfo": False,
+        "labelOnBottom": True,
+        "textSize": DMG_TEXT_SIZE,
+        "iconSize": DMG_ICON_SIZE,
+        "scrollPositionX": 0.0,
+        "scrollPositionY": 0.0,
+    }
+    with DSStore.open(str(mount / ".DS_Store"), "w+") as store:
+        store["."]["vSrn"] = ("long", 1)
+        store["."]["bwsp"] = bwsp
+        store["."]["icvp"] = icvp
+        store["."]["icvl"] = (b"type", b"icnv")
+        for name, location in DMG_ICON_POSITIONS:
+            store[name]["Iloc"] = location
+
+
 def package(app: Path, output: Path, identity: str, notary_profile: str | None) -> Path:
     if identity != "-" and not identity.startswith("Developer ID Application:"):
         raise ValueError("正式签名需要明确的 Developer ID Application 身份")
@@ -260,9 +317,27 @@ def package(app: Path, output: Path, identity: str, notary_profile: str | None) 
     report["coreLaunchChecked"] = True
     (destination / "audit.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     (payload / "Applications").symlink_to("/Applications", target_is_directory=True)
+    shutil.copyfile(DMG_BACKGROUND, payload / ".background.tiff")
     dmg = destination / f"TuringDeskPet-{report['version']}-arm64.dmg"
-    run("/usr/bin/hdiutil", "create", "-volname", "Turing 桌宠", "-srcfolder", str(payload), "-format", "UDZO", str(dmg))
+    writable = destination / "layout-rw.dmg"
+    mount = destination / "mnt"
+    mount.mkdir()
+    run("/usr/bin/hdiutil", "create", "-volname", DMG_VOLUME_NAME, "-srcfolder", str(payload), "-format", "UDRW", "-ov", str(writable))
+    attached = False
+    try:
+        run("/usr/bin/hdiutil", "attach", "-readwrite", "-noverify", "-noautoopen", "-nobrowse",
+            "-mountpoint", str(mount), str(writable))
+        attached = True
+        write_dmg_layout(mount)
+        run("/usr/bin/hdiutil", "detach", str(mount))
+        attached = False
+    finally:
+        if attached:
+            run("/usr/bin/hdiutil", "detach", "-force", str(mount))
+    run("/usr/bin/hdiutil", "convert", str(writable), "-format", "UDZO", "-o", str(dmg))
     run("/usr/bin/hdiutil", "verify", str(dmg))
+    writable.unlink(missing_ok=True)
+    mount.rmdir()
     return dmg
 
 

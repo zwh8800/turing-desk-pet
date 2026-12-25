@@ -345,6 +345,7 @@ Codex hook 是短命进程，没有持久在线连接；长时间没有事件不
 - 随包提供 Python、Pillow、numpy、PyUSB、libusb 等依赖的许可与必要声明，并核实二进制再分发义务；第三方宠物许可单独展示。
 - 构建顺序：锁定核心依赖 → 核心/原生 hook 构建 → 内层二进制/动态库逐项签名 → 主 App 签名 → 校验 → 公证 → stapling → 干净机器验收。不是用 `codesign --deep` 掩盖内层依赖问题。
 - 应用建议固定安装在 `/Applications/Turing 桌宠.app`；注册登录项/写 Codex hooks 前确认正式安装位置，不从 DMG、Downloads 或 App Translocation 路径登记长期命令。
+- DMG 安装窗口为 660×440 的「把橘猫带回家」暖纸底图，应用图标在左、Applications 链接在右，由手绘箭头连接；Finder 隐藏工具栏与侧栏，图标 128 pt、标签 13 pt，Retina 使用内嵌的 1320×880 页。`packaging/dmg/make_background.py` 生成底图（`background.png` 为 1× 母版，`background.tiff` 含 1×/2× 两页）；`release.py` 在临时可读写卷根写入 `.background.tiff`、`.DS_Store` 和背景别名，卸载后再压缩为 UDZO 并校验。底图必须放卷根：`mac_alias` 在 APFS 嵌套目录解析 64 位文件 ID 时会溢出。`packaging/dmg/preview.png` 是模拟 Finder 绘制的效果预览，不是系统截图。
 - 升级期间先正常退出旧 App/核心，再整体替换 App；用户数据不变。移动或重命名 App 后显示接入路径检查/修复，而不是留下坏的 hooks。
 - 0.3.0 起加入 Sparkle 2 应用内更新（用户确认后安装，不静默更新），更新源、密钥、清单和发布流程见 [自动更新方案](auto-update-plan.md)；不增加特权安装器或系统扩展。
 

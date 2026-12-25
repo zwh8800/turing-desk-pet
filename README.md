@@ -86,6 +86,8 @@ python3 -m venv .venv
 
 产物位于 `build/DerivedData/Build/Products/Debug/Turing 桌宠.app`。构建只写仓库里的 `build/`，不会安装应用，也不会修改 DSH 或 Codex 的配置。打包依赖的锁定版本见 `packaging/requirements-build.txt`。
 
+打包生成的 DMG 带专用安装底图与 Finder 图标布局（左侧橘猫 App、右侧 Applications 链接），效果预览见 [packaging/dmg/preview.png](packaging/dmg/preview.png)（模拟 Finder 绘制）。修改 `packaging/dmg/make_background.py` 后可重新生成 1×/2× 底图；`packaging/release.py` 会把底图与布局写入临时可写镜像，再生成只读压缩 DMG。
+
 自动更新由 Sparkle 2 负责，完整设计、发布流程和密钥管理见 [自动更新方案](docs/auto-update-plan.md)。源码中的 `SUPublicEDKey` 已配置生产 Ed25519 公钥，私钥只保存在 GitHub `release` Environment 的 `SPARKLE_ED_PRIVATE_KEY` Secret 与离线备份中，该 Environment 只允许 `v*` 标签部署。推送版本 tag 后，发布工作流会构建 DMG、生成并核对清单，再发布 Release。正式打 tag、配置 Secret 和发布 Release 需要仓库管理员按方案执行。
 
 ```bash
