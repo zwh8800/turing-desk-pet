@@ -706,6 +706,19 @@ def _draw_card(p: _Painter, scene: Scene) -> None:
         else ()
     )
     if kind == SceneKind.IDLE:
+        if scene.recent_tasks:
+            top = 136 - 16 * (len(scene.recent_tasks) - 1)
+            p.text(214, top, "休息中", size=28, weight="bold", fill="#4C1D95")
+            label = "最近结束" if any(task.result == "ended" for task in scene.recent_tasks) else "最近完成"
+            p.text(214, top + 42, label, size=13, weight="bold", fill="#725B9A")
+            font = _font_at(16, "bold")
+            for index, task in enumerate(scene.recent_tasks):
+                y = top + 73 + 32 * index
+                p.rounded(214, y - 8, 230, y + 8, 4, fill="#16A34A")
+                p.polyline([(218, y), (221, y + 3), (226, y - 3)], fill="#FFFFFF", width=2)
+                title = fit_text(task.title, font, 218 * SCALE, 28)
+                p.text(239, y, title, size=16, weight="bold", fill="#332B47")
+            return
         p.text(196, 164, "休息中", size=28, weight="bold", fill="#4C1D95")
         for index, radius in enumerate((3.2, 2.4, 1.8)):
             p.ellipse(200 + index * 15, 207, radius, radius, fill=_mix("#E9E2FF", "#8B5CF6", 0.55 - index * 0.13))

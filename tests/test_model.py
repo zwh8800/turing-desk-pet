@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pet.config import DisplaySettings
-from pet.model import PetModel, Scene, SceneKind
+from pet.model import PetModel, RecentTask, Scene, SceneKind
 from tests.helpers import ev
 
 T0 = 1_000
@@ -465,3 +465,32 @@ def test_waiting_without_turn_id_on_existing_working_session() -> None:
     scene = model.handle(ev("input.resolved", sid="codex-1", tid=None, request_id="r1", at=T0 + 60), T0 + 60)
     assert scene.kind is SceneKind.WORKING
     assert scene.title == "codex-1"
+
+
+def test_idle_keeps_three_recent_tasks_after_reminders_and_sessions_end() -> None:
+    model = make_model()
+    for sid in "abcd":
+        start(model, sid=sid, title=sid)
+        finish(model, sid=sid, at=T0)
+        model.handle(ev("session.ended", sid=sid), T0)
+    assert not model.current_scene.recent_tasks
+    for i in range(1, 5):
+        scene = model.advance(T0 + i * 20_000)
+    assert scene.kind is SceneKind.IDLE
+    assert [task.title for task in scene.recent_tasks] == list("dcb")
+
+
+def test_recent_tasks_follow_title_and_latest_turn_per_source() -> None:
+    model = make_model()
+    start(model, title="目录")
+    finish(model, at=T0)
+    model.handle(ev("session.updated", title="更新文档"), T0)
+    start(model, source="codex", title="检查构建")
+    finish(model, source="codex", at=T0, result="ended")
+    model.advance(T0 + 20_000)
+    assert model.advance(T0 + 40_000).recent_tasks == (
+        RecentTask("检查构建", "ended"), RecentTask("更新文档", "completed"),
+    )
+    start(model, tid="next", at=T0 + 41_000)
+    finish(model, tid="next", at=T0 + 41_000, result="blocked")
+    assert model.advance(T0 + 61_000).recent_tasks == (RecentTask("检查构建", "ended"),)

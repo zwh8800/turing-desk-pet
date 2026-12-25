@@ -262,7 +262,7 @@ class PetDaemon:
     def _visible_scene(self, scene: Scene) -> Scene:
         if self.runtime_settings.show_titles:
             return scene
-        return replace(scene, title="", working_titles=())
+        return replace(scene, title="", working_titles=(), recent_tasks=())
 
     def _publish_snapshot(self) -> None:
         scene = self._visible_scene(self._model.current_scene)

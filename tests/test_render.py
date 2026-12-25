@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PIL import Image
 
-from pet.model import Scene, SceneKind
+from pet.model import RecentTask, Scene, SceneKind
 from pet.render import _Painter, _clip_columns, _columns, _font, fit_text, render, render_png
 
 TITLE = "修复一个非常非常长的标题，确保它不会溢出卡片边界"
@@ -158,3 +158,23 @@ def test_clip_columns_handles_wide_and_narrow_characters() -> None:
     assert clipped == "中文…"
     assert _columns(clipped) == 5
     assert _clip_columns("中文", 1) == "…"
+
+
+def test_idle_recent_checks_and_clipped_titles(monkeypatch) -> None:
+    labels = []
+    original = _Painter.text
+
+    def capture(self, x, y, value, **kwargs):
+        labels.append(value)
+        original(self, x, y, value, **kwargs)
+
+    monkeypatch.setattr(_Painter, "text", capture)
+    tasks = (RecentTask(TITLE, "completed"), RecentTask("检查构建", "ended"))
+    image = render(Scene(SceneKind.IDLE, recent_tasks=tasks))
+    assert labels[-4:-2] == ["休息中", "最近结束"]
+    assert labels[-2].endswith("…")
+    assert labels[-1] == "检查构建"
+    for y in (193, 225):
+        colors = [image.getpixel((x, row)) for x in range(214, 230) for row in range(y - 8, y + 8)]
+        assert any(g > 130 and r < 60 and b < 100 for r, g, b in colors)
+        assert any(min(rgb) > 240 for rgb in colors)

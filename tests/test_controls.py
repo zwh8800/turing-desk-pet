@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 from pet.daemon import PetDaemon
-from pet.model import SceneKind
+from pet.model import RecentTask, Scene, SceneKind
 from pet.settings import RuntimeSettings
 from tests.helpers import ev
 from tests.test_daemon import FakeBackend, running, send_event, wait_until
@@ -70,6 +70,8 @@ def test_apply_preserves_active_turn_and_reports_displayed_revision(short_tmp):
         assert daemon._model.current_scene.kind is SceneKind.WORKING
         assert daemon._model.current_scene.title == "私密任务"
         assert daemon._visible_scene(daemon._model.current_scene).title == ""
+        idle = Scene(SceneKind.IDLE, recent_tasks=(RecentTask("私密任务", "completed"),))
+        assert daemon._visible_scene(idle) == Scene(SceneKind.IDLE)
         assert daemon._model.settings.done_ttl_ms == 40_000
         assert "私密任务" not in json.dumps(output, ensure_ascii=False)
         submit(daemon, "apply_config", request="stale", config=RuntimeSettings().to_wire())

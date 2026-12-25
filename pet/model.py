@@ -19,6 +19,12 @@ class SceneKind(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class RecentTask:
+    title: str
+    result: str
+
+
+@dataclass(frozen=True, slots=True)
 class Scene:
     """渲染器唯一依赖的纯数据；相同 Scene 不重复刷屏。"""
 
@@ -31,6 +37,7 @@ class Scene:
     working_count: int = 0
     more_count: int = 0
     working_titles: tuple[str, ...] = ()
+    recent_tasks: tuple[RecentTask, ...] = ()
 
 
 @dataclass(slots=True)
@@ -107,6 +114,8 @@ class PetModel:
         self._now = now_ms
         self._sessions: dict[tuple[str, str], _Session] = {}
         self._reminders: list[_Reminder] = []
+        # 按结束顺序保存，独立于提醒计时和会话生命周期。
+        self._recent: dict[tuple[str, str], RecentTask] = {}
         self._next_reminder_id = 0
         self._next_pending_order = 0
         self._displayed_reminder_id: int | None = None
@@ -190,6 +199,9 @@ class PetModel:
         if session is None:
             return
         self._update_identity(session, event)
+        key = (event.source, event.session_id)
+        if key in self._recent:
+            self._recent[key] = RecentTask(session.title, self._recent[key].result)
         for reminder in self._reminders:
             if reminder.source == event.source and reminder.session_id == event.session_id:
                 reminder.title = session.title
@@ -204,6 +216,7 @@ class PetModel:
             return
 
         session = self._ensure_session(event)
+        self._recent.pop(key, None)
         session.turn_id = event.turn_id
         session.working = True
         session.pending.clear()
@@ -276,6 +289,10 @@ class PetModel:
         session.pending.clear()
         session.working = False
         session.terminal_result = event.result
+        if event.result in {"completed", "ended"}:
+            self._recent[(event.source, event.session_id)] = RecentTask(session.title, event.result)
+            if len(self._recent) > 3:
+                del self._recent[next(iter(self._recent))]
         self._add_reminder(
             kind=SceneKind.DONE,
             session=session,
@@ -471,4 +488,4 @@ class PetModel:
                 None,
             )
 
-        return Scene(kind=SceneKind.IDLE), None
+        return Scene(kind=SceneKind.IDLE, recent_tasks=tuple(reversed(self._recent.values()))), None
