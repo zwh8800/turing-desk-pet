@@ -15,7 +15,7 @@
 
 阶段一（`petd` + 屏幕）、阶段二（DSH Host 插件）与阶段四（LaunchAgent）已确认。阶段三（Codex hooks）已实现、单测通过并合并写入 `~/.codex/hooks.json`，待用户在 Codex 审核信任后做交互式 CLI/桌面验收。阶段五（现实日期时间与天气）已实现：顶栏为确认过的方案 A，`petd` 的后台线程刷新天气缓存，主循环读本机时钟与缓存；`launchd/` 用一个无 Dock 图标的 `.app` 包装器（`Turing 桌宠.app`）让登录项显示直观中文名，本机使用用户提供的 `~/Downloads/abg.zip`（第三方素材不入库），待用户确认。阶段六（锁屏与主屏休眠自动开关副屏）已实现：`petd` 每秒检查当前图形会话是否锁屏及主屏是否休眠，锁屏或休眠时发送 `ScreenOff` 并释放 USB，解锁且亮屏后重新初始化并整屏恢复；单测与注入状态的真实 USB 测试通过，待真实锁屏/解锁验收。
 
-自动更新（原生 App 内 Sparkle 2，详见 `docs/auto-update-plan.md`）已实现：Info.plist 配置固定 GitHub Release 清单与生产 Ed25519 公钥，`Updates.swift` 按 24 小时周期与手动入口检查，更新安装必须由用户确认；关于/诊断页版本从 Bundle 读取。打包脚本签名并嵌入 Sparkle、生成并校验 appcast，tag workflow 构建草稿 Release 后核对再发布。生产密钥已生成并离线备份，私钥保存在仅允许 `v*` tag 部署的 GitHub `release` Environment Secret。本机已用测试密钥跑通 ad hoc + Hardened Runtime 的 Sparkle 替换和发布脚本单测；v0.3.0、v0.3.1 与 v0.3.2 已正式发布并核对 live 清单、Ed25519 签名与 DMG。首个版本仍需手动安装，后续版本的完整应用内更新验收记录见方案文档。
+自动更新（原生 App 内 Sparkle 2，详见 `docs/auto-update-plan.md`）已实现：Info.plist 配置固定 GitHub Release 清单与生产 Ed25519 公钥，`Updates.swift` 按 24 小时周期与手动入口检查，更新安装必须由用户确认；关于/诊断页版本从 Bundle 读取。打包脚本签名并嵌入 Sparkle、生成并校验 appcast，tag workflow 构建草稿 Release 后核对再发布。生产密钥已生成并离线备份，私钥保存在仅允许 `v*` tag 部署的 GitHub `release` Environment Secret。本机已用测试密钥跑通 ad hoc + Hardened Runtime 的 Sparkle 替换和发布脚本单测；v0.3.0、v0.3.1、v0.3.2 与 v0.3.3 已正式发布并核对 live 清单、Ed25519 签名与 DMG。首个版本仍需手动安装，后续版本的完整应用内更新验收记录见方案文档。
 
 ## 不变量
 

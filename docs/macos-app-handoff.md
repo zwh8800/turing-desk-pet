@@ -199,3 +199,9 @@
 - 用户要求像其他 App 的 DMG 一样有漂亮底图，并让 App 与 Applications 图标位置和底图呼应。新增 `packaging/dmg/make_background.py` 生成 660×440 的 1×/2× 底图（奶油纸纹、橘猫、版画墨色标题、从 App 指向 Applications 的虚线箭头与安装提示），`packaging/dmg/build_background.py` 用 `tiffutil` 合成两页 TIFF；仓库保存 `background.png`、`background.tiff` 与模拟 Finder 预览 `preview.png`。`packaging/release.py` 在可写 UDRW 镜像中写入 `.background.tiff`、`.DS_Store` 和 Applications 链接，再压缩为 UDZO 并核对；背景别名放在卷根以避开 `mac_alias` 对嵌套 APFS 目录的 32 位 CNID 限制。`ds_store` 与 `mac_alias` 固定版本并加入构建依赖，打包测试覆盖布局、别名、失败清理与产物。
 - 本机用已挂载的正式 v0.3.0 App 生成临时布局验证包并在 Finder 实际打开，底图、图标与 Applications 位置显示正确；该临时包沿用 v0.3.0 App，所以图标仍是旧版，不是正式 0.3.2 的图标。用户确认无需重做 0.3.1 验证包，要求提交并发布新版。
 - 提交 `c0f82da`（DMG 底图与布局）与 `5d4c79a`（版本升至 0.3.2）已推送，附注标签 `v0.3.2` 指向 `5d4c79a`。工作流 `51783037374` 的 `build` 与 `publish` 均成功，正式 Release `v0.3.2` 已发布并设为 latest；附件大小、SHA-256、Ed25519 签名、App 版本、新图标、签名与卷内布局核对见 [自动更新方案](auto-update-plan.md) 第 7.1 节。本次未替换本机 `/Applications` 中的 App，未做真实应用内更新验收；工作区原有的 `launchd/Turing 桌宠.app` 删除状态保持不变。
+
+## 10. 2026-12-25 空闲画面显示最近完成任务并发布 0.3.3
+
+- 用户要求提交并发布一个新版本。本次功能为 `petd` 空闲画面在桌宠右侧显示最近 3 个正常结束的任务（`completed` / `ended`）及绿色勾，含 `ended` 时标题改「最近结束」；仅内存保留，按来源和会话 ID 去重，新轮开始清除该会话旧记录，标题更新同步，提醒过期或会话关闭不清除，重启清空；`show_titles=false` 时同样隐藏。已更新 `pet/model.py`、`pet/render.py`、`pet/daemon.py` 与相关单测，以及 `README.md`、`docs/technical-design.md`、`docs/ui-layout.svg`、`previews/idle.png`。
+- 功能提交 `e1c9eaf` 与版本号提交 `ebdeb79`（`Info.plist` 与 README 升至 `0.3.3`）已推送 `master`，附注标签 `v0.3.3` 指向 `ebdeb79` 并推送。本地 pytest 468 项通过；原有 `launchd/Turing 桌宠.app` 删除导致的 1 项包装器测试失败保持未提交状态。
+- 发布工作流 `51796183139` 的 `build` 与 `publish` 均成功，正式 Release `v0.3.3` 已发布并设为 latest；附件大小、SHA-256、Ed25519 签名、App 版本、图标、签名与包内核对见 [自动更新方案](auto-update-plan.md) 第 7.1 节。本次未替换本机 `/Applications` 中的 App，未做真实应用内更新验收；工作区原有的 `launchd/Turing 桌宠.app` 删除状态保持不变。
