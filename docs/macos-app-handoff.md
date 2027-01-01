@@ -205,3 +205,9 @@
 - 用户要求提交并发布一个新版本。本次功能为 `petd` 空闲画面在桌宠右侧显示最近 3 个正常结束的任务（`completed` / `ended`）及绿色勾，含 `ended` 时标题改「最近结束」；仅内存保留，按来源和会话 ID 去重，新轮开始清除该会话旧记录，标题更新同步，提醒过期或会话关闭不清除，重启清空；`show_titles=false` 时同样隐藏。已更新 `pet/model.py`、`pet/render.py`、`pet/daemon.py` 与相关单测，以及 `README.md`、`docs/technical-design.md`、`docs/ui-layout.svg`、`previews/idle.png`。
 - 功能提交 `e1c9eaf` 与版本号提交 `ebdeb79`（`Info.plist` 与 README 升至 `0.3.3`）已推送 `master`，附注标签 `v0.3.3` 指向 `ebdeb79` 并推送。本地 pytest 468 项通过；原有 `launchd/Turing 桌宠.app` 删除导致的 1 项包装器测试失败保持未提交状态。
 - 发布工作流 `51796183139` 的 `build` 与 `publish` 均成功，正式 Release `v0.3.3` 已发布并设为 latest；附件大小、SHA-256、Ed25519 签名、App 版本、图标、签名与包内核对见 [自动更新方案](auto-update-plan.md) 第 7.1 节。本次未替换本机 `/Applications` 中的 App，未做真实应用内更新验收；工作区原有的 `launchd/Turing 桌宠.app` 删除状态保持不变。
+
+## 11. 2027-01-02 Codex 审批先缓冲 10 秒并发布 0.3.4
+
+- 用户要求再次提交并发布一个新版本。本次改动为 Codex 的 `approval` PermissionRequest 在 `pet/model.py` 中先缓冲 10 秒（`CODEX_APPROVAL_GRACE_MS = 10_000`）：缓冲期间不参与等待排序或计数，收到同轮 `turn.progress` 或轮次结束/中断即清除；到期仍存在才显示等待，标题为「审批待确认」，摘要为「请查看 Codex：<工具名>」。DSH 审批不受影响，立即显示。`next_deadline_ms` 把缓冲到期时间也作为刷新期限。已更新 `pet/model.py`、`pet/render.py`、`docs/technical-design.md` 与单测。
+- 功能提交 `a35de8d` 与版本号提交 `9f5ccfa`（`Info.plist` 与 README 升至 `0.3.4`）已推送 `master`，附注标签 `v0.3.4` 指向 `9f5ccfa` 并推送。本地 pytest 470 项通过；原有 `launchd/Turing 桌宠.app` 删除导致的 1 项包装器测试失败保持未提交状态。
+- 发布工作流 `53161920171` 的 `build` 与 `publish` 均成功，正式 Release `v0.3.4` 于 2027-01-01T16:02:57Z（本机 2027-01-02 00:02）发布并设为 latest；附件大小、SHA-256、Ed25519 签名、App 版本、图标、签名与包内核对见 [自动更新方案](auto-update-plan.md) 第 7.1 节。本次未替换本机 `/Applications` 中的 App，未做真实应用内更新验收；工作区原有的 `launchd/Turing 桌宠.app` 删除状态保持不变。
