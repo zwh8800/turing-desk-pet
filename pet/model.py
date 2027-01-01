@@ -10,6 +10,9 @@ from .config import DEFAULT_SETTINGS, DisplaySettings
 from .protocol import Event, plain_text
 
 
+CODEX_APPROVAL_GRACE_MS = 10_000
+
+
 class SceneKind(StrEnum):
     IDLE = "idle"
     WORKING = "working"
@@ -37,6 +40,7 @@ class Scene:
     working_count: int = 0
     more_count: int = 0
     working_titles: tuple[str, ...] = ()
+    approval_unconfirmed: bool = False
     recent_tasks: tuple[RecentTask, ...] = ()
 
 
@@ -48,6 +52,11 @@ class Pending:
     tool: str | None
     since: int
     order: int
+    approval_unconfirmed: bool
+
+    @property
+    def visible_at(self) -> int:
+        return self.since + (CODEX_APPROVAL_GRACE_MS if self.approval_unconfirmed else 0)
 
 
 @dataclass(slots=True)
@@ -158,10 +167,16 @@ class PetModel:
         return self._scene
 
     def next_deadline_ms(self) -> int | None:
+        deadlines = [
+            pending.visible_at
+            for session in self._sessions.values()
+            for pending in session.pending.values()
+            if pending.visible_at > self._now
+        ]
         reminder = self._reminder(self._displayed_reminder_id)
-        if reminder is None:
-            return None
-        return self._now + max(0, self._ttl_ms(reminder.kind) - reminder.displayed_ms)
+        if reminder is not None:
+            deadlines.append(self._now + max(0, self._ttl_ms(reminder.kind) - reminder.displayed_ms))
+        return min(deadlines, default=None)
 
     # -- 状态变化 ---------------------------------------------------------
 
@@ -258,8 +273,13 @@ class PetModel:
 
         session = self._ensure_session(event)
         summary = _pending_summary(event.request_kind, event.tool, event.summary)
+        # PermissionRequest 也可能交给 Codex 自动审核，工具结束前无法确认是否需要人工操作。
+        unconfirmed = event.source == "codex" and event.request_kind == "approval"
+        if unconfirmed:
+            summary = f"请查看 Codex：{plain_text(event.tool) if event.tool else '工具调用'}"
         existing = session.pending.get(event.request_id)
         if existing is not None:
+            existing.approval_unconfirmed = unconfirmed
             existing.kind = event.request_kind
             existing.summary = summary
             existing.tool = event.tool
@@ -271,6 +291,7 @@ class PetModel:
             tool=event.tool,
             since=now_ms,
             order=self._next_pending_order,
+            approval_unconfirmed=unconfirmed,
         )
         self._next_pending_order += 1
 
@@ -420,6 +441,7 @@ class PetModel:
             (session, pending)
             for session in self._sessions.values()
             for pending in session.pending.values()
+            if pending.visible_at <= self._now
         ]
         if pending_entries:
             session, pending = min(
@@ -431,6 +453,7 @@ class PetModel:
                     source=session.source,
                     title=session.title,
                     summary=pending.summary,
+                    approval_unconfirmed=pending.approval_unconfirmed,
                     more_count=len(pending_entries) - 1,
                 ),
                 None,

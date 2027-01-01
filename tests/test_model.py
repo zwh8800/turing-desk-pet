@@ -494,3 +494,25 @@ def test_recent_tasks_follow_title_and_latest_turn_per_source() -> None:
     start(model, tid="next", at=T0 + 41_000)
     finish(model, tid="next", at=T0 + 41_000, result="blocked")
     assert model.advance(T0 + 61_000).recent_tasks == (RecentTask("检查构建", "ended"),)
+
+
+def test_codex_auto_approval_clears_before_display() -> None:
+    model = make_model()
+    start(model, source="codex")
+    assert waiting(model, source="codex", at=T0).kind is SceneKind.WORKING
+    assert model.next_deadline_ms() == T0 + 10_000
+    model.handle(ev("turn.progress", source="codex", at=T0 + 9000), T0 + 9000)
+    assert model.next_deadline_ms() is None
+    assert model.advance(T0 + 15_000).kind is SceneKind.WORKING
+
+
+def test_codex_approval_delayed_and_excluded_from_wait_count() -> None:
+    model = make_model()
+    start(model, source="codex")
+    waiting(model, source="codex", at=T0, tool="Bash")
+    assert model.advance(T0 + 9999).kind is SceneKind.WORKING
+    scene = waiting(model, at=T0 + 9999)
+    assert scene.source == "dsh" and scene.more_count == 0
+    scene = model.advance(T0 + 10_000)
+    assert scene.kind is SceneKind.WAITING and scene.approval_unconfirmed
+    assert scene.summary == "请查看 Codex：Bash" and scene.more_count == 1

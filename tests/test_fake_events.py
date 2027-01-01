@@ -72,7 +72,8 @@ def test_codex_source_and_bad_inputs() -> None:
         build_events("working", source="other")
 
 
-def test_cli_drives_daemon_through_all_five_scenes(short_tmp: Path) -> None:
+def test_cli_drives_daemon_through_all_five_scenes(short_tmp: Path, monkeypatch) -> None:
+    monkeypatch.setattr("pet.model.CODEX_APPROVAL_GRACE_MS", 0)
     path = short_tmp / "pet.sock"
     backend = FakeBackend()
     model = PetModel(
@@ -99,7 +100,7 @@ def test_cli_drives_daemon_through_all_five_scenes(short_tmp: Path) -> None:
         wait = model.current_scene
         assert wait.source == "codex"
         assert wait.title == "发布前的最后检查"
-        assert wait.summary == "需要你批准 · 运行 shell 命令"
+        assert wait.summary == "请查看 Codex：shell"
 
         # 与 waiting 同一来源，才会清掉这一条等待。
         result = run_cli("done", "--socket", str(path), "--source", "codex")

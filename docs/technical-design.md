@@ -316,6 +316,8 @@ function observe(requestId, waiting, next) {
 
 #### 限制与补偿
 
+- Codex「帮我批准」也会触发 PermissionRequest。petd 对 Codex 审批缓冲 10 秒，期间不参与等待排序或计数，收到同轮进度或结束即清除。超时只显示「审批待确认 / 请查看 Codex」，因为自动审核后长命令仍可能尚未返回 PostToolUse。人工审批也会延迟提醒。
+
 - **没有 approval-resolved 事件**：用户批准后到工具结束（`PostToolUse`）之间没有 hook；提示会多留一会儿，直到 `PostToolUse` / 下一轮 `UserPromptSubmit` / `Stop` / `Interrupt` / `SessionEnd` 到达。用户拒绝后同理，后续事件会清掉。这是 Codex hooks 的接口限制，第一版接受。
 - 因此 Codex 的等待提示不保证在「点击批准」瞬间消失；但不会漏掉「需要人工处理」。
 - `Stop` 没有成功/失败字段，统一显示「已结束」。

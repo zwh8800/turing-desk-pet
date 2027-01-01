@@ -771,7 +771,7 @@ def _draw_card(p: _Painter, scene: Scene) -> None:
         return
 
     if kind == SceneKind.WAITING:
-        p.text(left + 15, header_y, "等你处理", size=13, weight="bold", fill=palette.accent_dark)
+        p.text(left + 15, header_y, "审批待确认" if scene.approval_unconfirmed else "等你处理", size=13, weight="bold", fill=palette.accent_dark)
         p.ellipse(right - 25, header_y, 13, 13, fill="#FBBF24")
         p.text(right - 25, header_y, "!", size=15, weight="bold", fill="#78350F", anchor="mm")
         title = fit_text(scene.title, _font_at(20, "bold"), (right - left) * SCALE, 36)
